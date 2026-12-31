@@ -42,12 +42,13 @@ test('client explains the opt-in, limit and missing-key failures', async () => {
   const failing = (res) => createWclClient(key, async (url) => (isToken(url) ? reply(200, { access_token: 't', expires_in: 3600 }) : res()));
   await assert.rejects(failing(() => reply(401, 'the API key must be opted into the new API rate limits'))('q'), { code: 'OPT_IN_REQUIRED' });
   await assert.rejects(failing(() => reply(404, { message: '' }))('q'), { code: 'API_REFUSED' });
-  const busy = (times) => {
+  const busy = (times, wait = '0') => {
     let left = times;
-    return failing(() => (left-- > 0 ? new Response('', { status: 429, headers: { 'retry-after': '0' } }) : reply(200, { data: { ok: 1 } })));
+    return failing(() => (left-- > 0 ? new Response('', { status: 429, headers: { 'retry-after': wait } }) : reply(200, { data: { ok: 1 } })));
   };
-  assert.equal((await busy(1)('q')).ok, 1, 'a short burst limit is retried');
-  await assert.rejects(busy(2)('q'), { code: 'RATE_LIMITED' });
+  assert.equal((await busy(3)('q')).ok, 1, 'a short burst limit is retried');
+  await assert.rejects(busy(4)('q'), { code: 'RATE_LIMITED' });
+  await assert.rejects(busy(1, '1500')('q'), { message: /try again in 25 minutes/ });
   await assert.rejects(failing(() => reply(200, {
     data: { characterData: { character: { name: 'A', encounterRankings: null } } }, errors: [{ message: 'no database points remaining' }],
   }))('q'), { code: 'RATE_LIMITED' });
