@@ -203,18 +203,20 @@ function gapLine({ name, you, top, late }, them) {
   return el('li', {}, el('strong', {}, `${name}: `), parts.join(' '));
 }
 
-export function timelineSection(you, top, timing) {
+export function timelineSection(you, top, timing, byAbility) {
   const full = Math.max(you.duration, top.duration) / 1000;
   const body = el('div');
+  const steps = el('div');
   const readout = el('p', { class: 'readout' });
   let current;
   const render = (limit) => {
     const end = Math.min(limit, full);
     readout.replaceChildren(el('span', { class: 'key you' }, 'Your kill'), el('span', { class: 'key top' }, `${top.name}'s kill`), el('span', { class: 'muted' }, 'Click a boss ability to jump to it, or move across the chart.'));
-    const steps = fold('Show every cast, 10 seconds at a time', table(you, top, end));
-    steps.open = body.querySelector('details')?.open ?? false;
+    const list = fold('Every cast, 10 seconds at a time', table(you, top, end));
+    list.open = steps.querySelector('details')?.open ?? false;
+    steps.replaceChildren(list);
     current = { ...chart(you, top, end, readout, timing), end };
-    body.replaceChildren(current.node, steps);
+    body.replaceChildren(current.node);
   };
   const range = el('select', { onchange: (e) => render(RANGES[e.target.value][1]) },
     RANGES.map(([label, limit], i) => el('option', { value: i, selected: limit === Infinity }, label)));
@@ -233,7 +235,8 @@ export function timelineSection(you, top, timing) {
     timing.gaps.length > 0 && el('h4', {}, 'Biggest timing differences'),
     timing.gaps.length > 0 && el('ul', { class: 'statlines' }, timing.gaps.map((g) => gapLine(g, top.name))),
     el('label', { class: 'range' }, 'Show', range),
-    readout, body,
-    timing.moments.length > 0 && fold('Show what you both pressed at each boss ability', momentTable(timing.moments, top, jump)),
+    readout, body, byAbility,
+    timing.moments.length > 0 && fold('What you both pressed at each boss ability', momentTable(timing.moments, top, jump)),
+    steps,
   ].filter(Boolean);
 }

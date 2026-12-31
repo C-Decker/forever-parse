@@ -237,7 +237,7 @@ function gearSection(gear, you, top) {
     gear.biggest.length > 0 && el('div', {}, el('h4', {}, 'Biggest differences'), el('ol', { class: 'upgrades' }, gear.biggest.map((s) => el('li', {},
       el('strong', {}, s.top.name), ` (${s.label.toLowerCase()}): `,
       s.diff ? `${statList(s.diff)} compared with your ${s.replaces.join(' and ') || 'empty slot'}` : `${s.levels} item levels higher than your ${s.you.name}`)))),
-    fold('Show every item', table(head('Slot', 'You', top.name), el('tbody', {}, gear.slots.map((s) => el('tr', {},
+    fold('Every item', table(head('Slot', 'You', top.name), el('tbody', {}, gear.slots.map((s) => el('tr', {},
       el('th', { scope: 'row' }, s.label), el('td', {}, s.you ? [link(s.you), about(s.you)] : 'Empty'), theirs(s)))))),
     el('p', { class: 'fine' },
       gear.unread > 0 && `${gear.unread} slot${gear.unread === 1 ? ' is' : 's are'} left out of the totals because Wowhead has no stats for an item. `,
@@ -245,7 +245,7 @@ function gearSection(gear, you, top) {
         ? ['Ranked with ', el('a', { href: 'https://swingtimer.com/wow-forever/stat-weights/', target: '_blank', rel: 'noopener' }, 'Swing Timer\'s stat weights'), ` for ${weights.build}. Enchants, weapon damage, set bonuses and special effects are not counted, and hit is worth more than shown if you are below the hit cap. `]
         : 'There are no stat weights for this spec, so items are ranked by item level. ',
       'Item stats come from Wowhead.'),
-    gear.attributes.length > 0 && fold('Show total stats at the pull, with buffs, food and elixirs', table(head('Stat', 'You', top.name, 'They have'), el('tbody', {}, gear.attributes.map((a) => el('tr', {},
+    gear.attributes.length > 0 && fold('Total stats at the pull, with buffs, food and elixirs', table(head('Stat', 'You', top.name, 'They have'), el('tbody', {}, gear.attributes.map((a) => el('tr', {},
       el('th', { scope: 'row' }, a.label), el('td', {}, number(a.you)), el('td', {}, number(a.top)), el('td', {}, signed(a.top - a.you))))))),
   ].filter(Boolean);
 }
@@ -307,11 +307,15 @@ function renderComparison(index) {
     ];
   });
 
-  const names = [...new Set([...top.abilities.slice(0, 10), ...you.abilities.slice(0, 10)].map((a) => a.name))];
+  const names = [...new Set([...top.abilities.slice(0, 10), ...you.abilities.slice(0, 10)].filter((a) => a.perSecond >= 1).map((a) => a.name))];
   const ability = (side, name) => {
     const a = side.abilities.find((x) => x.name === name);
     return a ? el('td', {}, `${number(a.perSecond)} ${unit}`, el('small', {}, `${a.casts ? `${a.castsPerMinute} casts/min · ` : ''}${a.critPercent}% crit`)) : el('td', { class: 'muted' }, '–');
   };
+
+  const byAbility = fold(metric === 'hps' ? 'Healing by ability' : 'Damage by ability',
+    el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Ability'),
+      el('tbody', {}, names.map((n) => el('tr', {}, el('th', { scope: 'row' }, n), ability(you, n), ability(top, n)))))));
 
   const parts = [
     ['Overview', [
@@ -326,6 +330,7 @@ function renderComparison(index) {
     state.results.length > 1 && el('div', { class: 'tabs', role: 'group', 'aria-label': 'Parse to compare in detail' },
       state.results.map((x, i) => el('button', { type: 'button', 'aria-pressed': String(i === index), onclick: () => renderComparison(i) }, `vs #${x.ref.rank} ${x.top.name}`))),
     ]],
+    ['Cast timeline', timelineSection(you, top, result.timing, byAbility)],
     ['What to improve', [
     el('div', { class: 'advice' },
       el('h3', {}, 'What to improve'),
@@ -338,15 +343,9 @@ function renderComparison(index) {
     el('h3', {}, 'Buffs and consumables'),
     result.uses.length > 0 && el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Times used'),
       el('tbody', {}, result.uses.map((u) => el('tr', {}, el('th', { scope: 'row' }, u.label), useCell(u.you), useCell(u.top)))))),
-    fold('Show every buff and item', el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Buff or item'), el('tbody', {}, buffRows)))),
+    fold('Every buff and item', el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Buff or item'), el('tbody', {}, buffRows)))),
     ]],
     ['Gear', gearSection(result.gear, you, top)],
-    ['Cast timeline', timelineSection(you, top, result.timing)],
-    [metric === 'hps' ? 'Healing by ability' : 'Damage by ability', [
-    el('h3', {}, metric === 'hps' ? 'Healing by ability' : 'Damage by ability'),
-    el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Ability'),
-      el('tbody', {}, names.map((n) => el('tr', {}, el('th', { scope: 'row' }, n), ability(you, n), ability(top, n)))))),
-    ]],
   ].map(([name, content]) => ({ name, node: el('div', { class: 'part' }, content) }));
   $('#comparison').replaceChildren(partMenu(parts), el('div', { class: 'parts' }, parts.map((p) => p.node)));
   const first = $('#comparison').hidden || state.shown !== state.results;
