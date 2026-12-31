@@ -31,7 +31,7 @@ function icon(file) {
 }
 
 // Each lane holds [start, end] marks for both kills.
-function lanesFor(you, top, end, boss) {
+function lanesFor(you, top, end, { boss, adds }) {
   const marks = (list) => list.filter((c) => c.t >= 0 && c.t <= end).map((c) => [c.t, Math.min(c.end ?? c.t, end)]);
   const lane = (name, file, mine, theirs) => ({ name, icon: file, you: marks(mine), top: marks(theirs) });
   const groups = [];
@@ -40,7 +40,8 @@ function lanesFor(you, top, end, boss) {
     if (used.length) groups.push({ title, lanes: used });
   };
   const named = (list, name) => list.filter((c) => c.name === name);
-  add('Boss', boss.map((b) => lane(b.name, b.icon, named(you.boss, b.name), named(top.boss, b.name))));
+  add('Boss', boss.map((b) => ({ ...lane(b.name, b.icon, named(you.boss, b.name), named(top.boss, b.name)), jump: true })));
+  add('Adds', adds.map((name) => lane(name, null, named(you.adds, name), named(top.adds, name))));
   const gaps = (side) => side.pauses.list.map(([t, to]) => ({ t, end: to }));
   add('Not casting', [lane('Pauses of 5s or more', null, gaps(you), gaps(top))]);
 
@@ -58,9 +59,9 @@ function lanesFor(you, top, end, boss) {
   return groups;
 }
 
-function chart(you, top, end, readout, boss) {
+function chart(you, top, end, readout, timing) {
   const sides = [['you', you], ['top', top]];
-  const groups = lanesFor(you, top, end, boss);
+  const groups = lanesFor(you, top, end, timing);
   let bottom = 0;
   for (const g of groups) {
     bottom += HEAD;
@@ -70,11 +71,14 @@ function chart(you, top, end, readout, boss) {
     }
   }
   const height = bottom + AXIS;
-  const labels = el('div', { class: 'lane-names', 'aria-hidden': 'true' }, groups.flatMap((g) => [
-    el('div', { class: 'head' }, g.title), ...g.lanes.map((l) => el('div', { title: l.name }, icon(l.icon), l.name))]));
+  const labels = el('div', { class: 'lane-names' }, groups.flatMap((g) => [
+    el('div', { class: 'head' }, g.title), ...g.lanes.map((l) => el('div', { title: l.name }, l.jump
+      ? el('button', { type: 'button', onclick: () => next(l) }, icon(l.icon), l.name)
+      : [icon(l.icon), l.name]))]));
   const scroller = el('div', { class: 'lanes', tabindex: 0, role: 'group', 'aria-label': 'Cast timeline. Use the left and right arrow keys to move through the fight. The lists below have the same casts.' });
 
   let time = null;
+  let last = null;
   let x = () => 0;
   let hair = null;
   function show(next) {
@@ -89,7 +93,9 @@ function chart(you, top, end, readout, boss) {
       return el('span', { class: `key ${kind}` }, `${label}: `, el('strong', {}, over ? 'Boss dead' : c ? c.name : 'Nothing yet'), !over && c && c.t >= 0 ? ` at ${clock(c.t * 1000)}` : '');
     };
     const now = you.boss.filter((c) => c.t <= time && c.end + 3 >= time).map((c) => c.name);
-    readout.replaceChildren(el('strong', {}, clock(time * 1000)), now.length > 0 && el('span', {}, 'Boss: ', el('strong', {}, now.join(', '))) || '', part('you', you, 'You'), part('top', top, top.name));
+    const adds = [...new Set(you.adds.filter((c) => c.t <= time && c.end >= time && timing.adds.includes(c.name)).map((c) => c.name))];
+    readout.replaceChildren(el('strong', {}, clock(time * 1000)), now.length > 0 && el('span', {}, 'Boss: ', el('strong', {}, now.join(', '))) || '',
+      adds.length > 0 && el('span', {}, 'Adds: ', el('strong', {}, adds.join(', '))) || '', part('you', you, 'You'), part('top', top, top.name));
   }
 
   function draw() {
@@ -119,7 +125,29 @@ function chart(you, top, end, readout, boss) {
     if (time !== null) show(time);
   }
 
+  // Goes to one use of a boss ability, and says what both players pressed around it.
+  function jump(moment) {
+    show(moment.you.t);
+    const pressed = (kind, side, label) => el('span', { class: `key ${kind}` }, `${label} pressed: `, el('strong', {}, grouped(side.pressed.map((name) => ({ name }))) || 'Nothing'));
+    readout.replaceChildren(el('strong', {}, clock(moment.you.t * 1000)), el('span', {}, 'Boss: ', el('strong', {}, moment.names.join(' + '))),
+      pressed('you', moment.you, 'You'), pressed('top', moment.top, top.name));
+    scroller.scrollTo({ left: x(moment.you.t) - scroller.clientWidth / 2 });
+  }
+  // Each click on a boss ability moves on to its next use, then starts over.
+  function next(lane) {
+    const uses = timing.moments.filter((m) => m.names.includes(lane.name) && m.you.t <= end);
+    if (uses.length) {
+      const use = (last === lane.name && uses.find((m) => m.you.t > time)) || uses[0];
+      last = lane.name;
+      return jump(use);
+    }
+    const t = (lane.you[0] ?? lane.top[0])[0];
+    show(t);
+    scroller.scrollTo({ left: x(t) - scroller.clientWidth / 2 });
+  }
+
   const point = (e) => {
+    last = null;
     const box = scroller.firstChild.getBoundingClientRect();
     show(((e.clientX - box.left - 6) / (box.width - 12)) * end);
   };
@@ -137,7 +165,7 @@ function chart(you, top, end, readout, boss) {
     drawn = scroller.clientWidth;
     draw();
   }).observe(scroller);
-  return el('div', { class: 'timeline' }, labels, scroller);
+  return { node: el('div', { class: 'timeline' }, labels, scroller), jump };
 }
 
 function table(you, top, end) {
@@ -159,11 +187,11 @@ function table(you, top, end) {
 }
 
 // What each player pressed around the same boss ability, even when the two kills run at a different pace.
-function momentTable(moments, top) {
+function momentTable(moments, top, jump) {
   const cell = ({ t, pressed }) => el('td', { class: pressed.length ? null : 'miss' }, grouped(pressed.map((name) => ({ name }))) || 'Nothing', el('small', {}, `at ${clock(t * 1000)}`));
   return el('div', { class: 'scroll' }, el('table', { class: 'steps moments' },
     el('thead', {}, el('tr', {}, ['Boss', 'You pressed', `${top.name} pressed`].map((h) => el('th', { scope: 'col' }, h)))),
-    el('tbody', {}, moments.map((m) => el('tr', {}, el('th', { scope: 'row' }, m.names.join(' + ')), cell(m.you), cell(m.top))))));
+    el('tbody', {}, moments.map((m) => el('tr', {}, el('th', { scope: 'row' }, el('button', { type: 'button', class: 'jump', onclick: () => jump(m) }, m.names.join(' + '))), cell(m.you), cell(m.top))))));
 }
 
 function gapLine({ name, you, top, late }, them) {
@@ -179,21 +207,33 @@ export function timelineSection(you, top, timing) {
   const full = Math.max(you.duration, top.duration) / 1000;
   const body = el('div');
   const readout = el('p', { class: 'readout' });
+  let current;
   const render = (limit) => {
     const end = Math.min(limit, full);
-    readout.replaceChildren(el('span', { class: 'key you' }, 'Your kill'), el('span', { class: 'key top' }, `${top.name}'s kill`), el('span', { class: 'muted' }, 'Move across the chart to see each moment.'));
+    readout.replaceChildren(el('span', { class: 'key you' }, 'Your kill'), el('span', { class: 'key top' }, `${top.name}'s kill`), el('span', { class: 'muted' }, 'Click a boss ability to jump to it, or move across the chart.'));
     const steps = fold('Show every cast, 10 seconds at a time', table(you, top, end));
     steps.open = body.querySelector('details')?.open ?? false;
-    body.replaceChildren(chart(you, top, end, readout, timing.boss), steps);
+    current = { ...chart(you, top, end, readout, timing), end };
+    body.replaceChildren(current.node, steps);
+  };
+  const range = el('select', { onchange: (e) => render(RANGES[e.target.value][1]) },
+    RANGES.map(([label, limit], i) => el('option', { value: i, selected: limit === Infinity }, label)));
+  const jump = (moment) => {
+    if (moment.you.t > current.end) {
+      range.value = RANGES.length - 1;
+      render(Infinity);
+    }
+    readout.scrollIntoView({ block: 'start' });
+    // A chart that was just drawn gets its size on the next frame.
+    requestAnimationFrame(() => requestAnimationFrame(() => current.jump(moment)));
   };
   render(Infinity);
   return [
     el('h3', {}, 'Cast timeline'),
     timing.gaps.length > 0 && el('h4', {}, 'Biggest timing differences'),
     timing.gaps.length > 0 && el('ul', { class: 'statlines' }, timing.gaps.map((g) => gapLine(g, top.name))),
-    el('label', { class: 'range' }, 'Show', el('select', { onchange: (e) => render(RANGES[e.target.value][1]) },
-      RANGES.map(([label, limit], i) => el('option', { value: i, selected: limit === Infinity }, label)))),
+    el('label', { class: 'range' }, 'Show', range),
     readout, body,
-    timing.moments.length > 0 && fold('Show what you both pressed at each boss ability', momentTable(timing.moments, top)),
+    timing.moments.length > 0 && fold('Show what you both pressed at each boss ability', momentTable(timing.moments, top, jump)),
   ].filter(Boolean);
 }

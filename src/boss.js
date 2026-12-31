@@ -40,6 +40,38 @@ export function readBossCasts(events, npcs, fight) {
     .map(({ casting, ...c }) => c).sort((a, b) => a.t - b.t);
 }
 
+// When each kind of add was active. What they cast matters less than that they are there.
+const ADD_JOIN_S = 6;
+export function readAdds(events, npcs, fight) {
+  const bosses = new Set(npcs.filter((n) => n.subType === 'Boss').map((n) => n.name));
+  const adds = new Map(npcs.filter((n) => !bosses.has(n.name) && !/^Environment$|Stalker/.test(n.name)).map((n) => [n.id, n.name]));
+  const spans = [];
+  const open = new Map();
+  for (const e of events) {
+    const name = adds.get(e.sourceID);
+    if (!name || !e.ability?.name || e.ability.name.startsWith('[')) continue;
+    const t = one((e.timestamp - fight.startTime) / 1000);
+    const last = open.get(name);
+    if (last && t - last.end < ADD_JOIN_S) {
+      last.end = t;
+      last.casts++;
+    } else {
+      open.set(name, { t, end: t, name, casts: 1 });
+      spans.push(open.get(name));
+    }
+  }
+  const seconds = (fight.endTime - fight.startTime) / 1000;
+  const busy = new Map();
+  for (const s of spans) busy.set(s.name, (busy.get(s.name) ?? 0) + s.end - s.t);
+  return spans.filter((s) => busy.get(s.name) < seconds * FILLER);
+}
+
+export function mainAdds(you, top, most = 3) {
+  const casts = new Map();
+  for (const s of [...you.adds, ...top.adds]) casts.set(s.name, (casts.get(s.name) ?? 0) + s.casts);
+  return [...casts].sort((a, b) => b[1] - a[1]).slice(0, most).map(([name]) => name);
+}
+
 // The rarest abilities are the mechanics people plan around, so those stay when a fight has too many to show.
 export function mainAbilities(you, top, most = 8) {
   const rows = new Map();

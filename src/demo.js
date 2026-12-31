@@ -54,6 +54,7 @@ const SIDES = {
 
 // The slower kill sees everything a little later.
 function bossCasts(start, s) {
+  const adds = [70, 73, 77, 80].map((t) => ({ type: 'cast', timestamp: start + t * 1000, sourceID: 21, ability: { guid: 9100, name: 'Sample Bite' } }));
   const plan = [['Sample Slam', 14, 2, 24], ['Sample Roots', 38, 3, 60], ['Sample Storm', 52, 0, 45]];
   return plan.flatMap(([name, first, cast, every]) => {
     const out = [];
@@ -63,7 +64,7 @@ function bossCasts(start, s) {
       add('cast', t + cast);
     }
     return out;
-  }).sort((a, b) => a.timestamp - b.timestamp);
+  }).concat(adds).sort((a, b) => a.timestamp - b.timestamp);
 }
 
 function report(code, vars) {
@@ -91,7 +92,7 @@ function report(code, vars) {
   }));
   return {
     fights: [{ id: fightID, name: bossName(encounterID), encounterID, startTime: start, endTime: end, kill: true, friendlyPlayers: [7] }],
-    masterData: { actors: [{ id: 7, name: s.name, server: 'Normal', subType: 'Rogue' }, { id: 9, name: 'Example Priest', server: 'Normal', subType: 'Priest' }], npcs: [{ id: 20, name: 'Sample Boss', subType: 'Boss' }] },
+    masterData: { actors: [{ id: 7, name: s.name, server: 'Normal', subType: 'Rogue' }, { id: 9, name: 'Example Priest', server: 'Normal', subType: 'Priest' }], npcs: [{ id: 20, name: 'Sample Boss', subType: 'Boss' }, { id: 21, name: 'Sample Add', subType: 'NPC' }] },
     playerDetails: { data: { playerDetails: { dps: [{ id: 7, name: s.name, specs: [{ spec: 'Combat' }], combatantInfo: { gear } }] } } },
     output: { data: { entries: [
       { name: 'Melee', total: s.melee, hitCount: 200, critHitCount: 60 },

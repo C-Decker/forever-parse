@@ -11,7 +11,7 @@ import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
 import { compareGear } from '../src/gear.js';
-import { bossMoments, mainAbilities, readBossCasts, timingGaps } from '../src/boss.js';
+import { bossMoments, mainAbilities, mainAdds, readAdds, readBossCasts, timingGaps } from '../src/boss.js';
 import { classify } from '../src/consumables.js';
 import { demoGql, demoItems } from '../src/demo.js';
 
@@ -242,6 +242,16 @@ test('boss casts are joined, stripped of filler and matched between kills', () =
   assert.equal(moments.length, 4);
   assert.deepEqual(mainAbilities(you, top, 1).map((a) => a.name), ['Treants']);
   assert.deepEqual(timingGaps(you, top), [{ name: 'Big', you: [30], top: [2, 80], late: 28 }]);
+});
+
+test('adds show when they are up, without hidden helpers', () => {
+  const fight = { startTime: 0, endTime: 100_000 };
+  const npcs = [{ id: 1, name: 'Ancient', subType: 'Boss' }, { id: 2, name: 'Fungus', subType: 'NPC' }, { id: 3, name: 'Environment', subType: 'NPC' }, { id: 4, name: 'Guard', subType: 'NPC' }];
+  const e = (at, sourceID, name = 'Spit') => ({ timestamp: at * 1000, type: 'cast', sourceID, ability: { name } });
+  const guard = Array.from({ length: 30 }, (_, i) => e(i * 3, 4));
+  const adds = readAdds([...guard, e(5, 1), e(20, 2), e(24, 2), e(25, 3), e(26, 2, '[DNT] Hidden'), e(60, 2)], npcs, fight);
+  assert.deepEqual(adds, [{ t: 20, end: 24, name: 'Fungus', casts: 2 }, { t: 60, end: 60, name: 'Fungus', casts: 1 }]);
+  assert.deepEqual(mainAdds({ adds }, { adds: [{ t: 1, end: 1, name: 'Wolf', casts: 9 }] }, 1), ['Wolf']);
 });
 
 test('uses are counted by type with their times', async () => {

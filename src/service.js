@@ -3,7 +3,7 @@ import { AppError } from './wcl.js';
 import { classify, countUses, EXTERNAL_BUFFS, tempEnchantName } from './consumables.js';
 import { weightsFor } from './weights.js';
 import { analyze } from './analyze.js';
-import { bossMoments, mainAbilities, readBossCasts, timingGaps } from './boss.js';
+import { bossMoments, mainAbilities, mainAdds, readAdds, readBossCasts, timingGaps } from './boss.js';
 
 const HEALER_SPECS = new Set(['Priest:Holy', 'Priest:Discipline', 'Paladin:Holy', 'Druid:Restoration', 'Shaman:Restoration']);
 const PREPULL_MS = 30_000;
@@ -185,7 +185,8 @@ export function createService(gql, config, getItems = async () => new Map()) {
 
     const details = Object.values(report.playerDetails?.data?.playerDetails ?? {}).flat().find((p) => p?.id === actor.id);
     const names = new Map((report.masterData?.actors ?? []).map((a) => [a.id, a.name]));
-    return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(detail.boss?.data ?? [], report.masterData?.npcs ?? [], fight) };
+    const enemies = [detail.boss?.data ?? [], report.masterData?.npcs ?? [], fight];
+    return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(...enemies), adds: readAdds(...enemies) };
   }
 
   function summarize({ code, fight, actor, details, detail, name, names }) {
@@ -349,7 +350,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     }
     const items = await getItems([...mine.gear, ...theirs.gear].map((g) => g.id));
     const abilities = mainAbilities(mine, theirs);
-    const timing = { boss: abilities, moments: bossMoments(mine, theirs, abilities), gaps: timingGaps(mine, theirs) };
+    const timing = { boss: abilities, adds: mainAdds(mine, theirs), moments: bossMoments(mine, theirs, abilities), gaps: timingGaps(mine, theirs) };
     return { metric, you: mine, top: theirs, timing, ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
   }
 
