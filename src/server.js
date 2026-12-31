@@ -15,14 +15,14 @@ const FILES = {
   '/timeline.js': ['timeline.js', 'text/javascript; charset=utf-8'],
   '/direct.js': ['direct.js', 'text/javascript; charset=utf-8'],
   // Visitors' browsers run these to look up logs themselves.
-  ...Object.fromEntries(['wcl', 'service', 'consumables', 'weights', 'analyze', 'gear', 'items']
+  ...Object.fromEntries(['wcl', 'service', 'consumables', 'weights', 'analyze', 'gear', 'items', 'boss']
     .map((name) => [`/lib/${name}.js`, [`../src/${name}.js`, 'text/javascript; charset=utf-8']])),
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 const HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': `default-src 'self'; connect-src 'self' ${config.baseUrl} ${new URL(config.itemUrl).origin}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'`,
+  'content-security-policy': `default-src 'self'; connect-src 'self' ${config.baseUrl} ${new URL(config.itemUrl).origin}; img-src 'self' data: https://wow.zamimg.com; frame-ancestors 'none'; base-uri 'none'`,
 };
 
 const bad = (message) => new AppError(400, 'BAD_REQUEST', message);

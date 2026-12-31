@@ -3,6 +3,7 @@ import { AppError } from './wcl.js';
 import { classify, countUses, EXTERNAL_BUFFS, tempEnchantName } from './consumables.js';
 import { weightsFor } from './weights.js';
 import { analyze } from './analyze.js';
+import { bossMoments, mainAbilities, readBossCasts, timingGaps } from './boss.js';
 
 const HEALER_SPECS = new Set(['Priest:Holy', 'Priest:Discipline', 'Paladin:Holy', 'Druid:Restoration', 'Shaman:Restoration']);
 const PREPULL_MS = 30_000;
@@ -151,7 +152,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const head = await gql(
       `query Fight($code: String!, $fights: [Int]) { reportData { report(code: $code) {
         fights(fightIDs: $fights) { id name encounterID startTime endTime kill friendlyPlayers }
-        masterData { actors(type: "Player") { id name server subType } }
+        masterData { actors(type: "Player") { id name server subType } npcs: actors(type: "NPC") { id name subType } }
         playerDetails(fightIDs: $fights, includeCombatantInfo: true) } } }`, { code, fights: [fightId] });
     const report = head.reportData?.report;
     const fight = report?.fights?.[0];
@@ -174,6 +175,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
       info: events(dataType: CombatantInfo, ${args}, useAbilityIDs: false) { data }
       received: events(dataType: Buffs, ${args}, filterExpression: $external, useAbilityIDs: false, limit: 2000) { data }
       casts: events(dataType: Casts, sourceID: $source, startTime: $start, endTime: $end, limit: 10000, useAbilityIDs: false) { data }
+      boss: events(dataType: Casts, hostilityType: Enemies, fightIDs: $fights, limit: 5000, useAbilityIDs: false) { data }
     } } }`;
     const detail = (await gql(query, {
       code, fights: [fightId], source: actor.id, start: Math.max(0, fight.startTime - PREPULL_MS), end: fight.endTime,
@@ -183,7 +185,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
 
     const details = Object.values(report.playerDetails?.data?.playerDetails ?? {}).flat().find((p) => p?.id === actor.id);
     const names = new Map((report.masterData?.actors ?? []).map((a) => [a.id, a.name]));
-    return summarize({ code, fight, actor, details, detail, name, names });
+    return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(detail.boss?.data ?? [], report.masterData?.npcs ?? [], fight) };
   }
 
   function summarize({ code, fight, actor, details, detail, name, names }) {
@@ -307,7 +309,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
         }
         // Some items log two spells for one use, such as mana gems.
         if (isItem && items.some((i) => i.name === item.name && Math.abs(i.t - t) < 1)) continue;
-        const entry = { t, name: isItem ? item.name : abilityName, item: isItem };
+        const entry = { t, name: isItem ? item.name : abilityName, item: isItem, icon: e.ability?.abilityIcon ?? null };
         timeline.push(entry);
         if (CHANNELS.has(abilityName)) channel = { name: abilityName, last: e.timestamp, entry };
         if (isItem) items.push({ id, name: item.name, t });
@@ -346,7 +348,9 @@ export function createService(gql, config, getItems = async () => new Map()) {
       throw new AppError(400, 'DIFFERENT_BOSS', 'Those two logs are from different bosses.');
     }
     const items = await getItems([...mine.gear, ...theirs.gear].map((g) => g.id));
-    return { metric, you: mine, top: theirs, ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
+    const abilities = mainAbilities(mine, theirs);
+    const timing = { boss: abilities, moments: bossMoments(mine, theirs, abilities), gaps: timingGaps(mine, theirs) };
+    return { metric, you: mine, top: theirs, timing, ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
   }
 
   return { getCharacter, getEncounter, compare };

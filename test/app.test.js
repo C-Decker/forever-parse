@@ -11,6 +11,7 @@ import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
 import { compareGear } from '../src/gear.js';
+import { bossMoments, mainAbilities, readBossCasts, timingGaps } from '../src/boss.js';
 import { classify } from '../src/consumables.js';
 import { demoGql, demoItems } from '../src/demo.js';
 
@@ -223,6 +224,24 @@ test('healers get healing rankings', async () => {
     return JSON.parse(JSON.stringify(await demoGql(q, v)).replaceAll('Combat', 'Holy'));
   };
   assert.equal((await service(gql).getCharacter({ name: 'x', region: 'us' })).metric, 'hps');
+});
+
+test('boss casts are joined, stripped of filler and matched between kills', () => {
+  const fight = { startTime: 1000, endTime: 101_000 };
+  const npcs = [{ id: 1, name: 'Ancient', subType: 'Boss' }, { id: 2, name: 'Ancient', subType: 'NPC' }, { id: 3, name: 'Wolf', subType: 'NPC' }];
+  const e = (at, name, type = 'cast', sourceID = 1) => ({ timestamp: 1000 + at * 1000, type, sourceID, ability: { name, guid: 5 } });
+  const shots = Array.from({ length: 60 }, (_, i) => e(i, 'Shoot'));
+  const boss = readBossCasts([...shots, e(10, 'Roots', 'begincast'), e(13, 'Roots'), e(20, 'Treants'), e(21, 'Treants', 'cast', 2), e(23, 'Bite', 'cast', 3), e(40, 'Roots', 'begincast'), e(60, 'Roots', 'begincast'), e(63, 'Roots')], npcs, fight);
+  assert.deepEqual(boss.map((c) => [c.name, c.t, c.end]), [['Roots', 10, 13], ['Treants', 20, 21], ['Roots', 40, 40], ['Roots', 60, 63]]);
+
+  const cast = (t, name) => ({ t, name });
+  const you = { duration: 100_000, boss, timeline: [cast(11, 'Heal'), cast(30, 'Big'), cast(62, 'Heal')] };
+  const top = { duration: 90_000, boss: boss.map((c) => ({ ...c, t: c.t - 5, end: c.end - 5 })), timeline: [cast(2, 'Big'), cast(6, 'Bolt'), cast(80, 'Big')] };
+  const moments = bossMoments(you, top, mainAbilities(you, top));
+  assert.deepEqual(moments[0], { names: ['Roots'], you: { t: 10, pressed: ['Heal'] }, top: { t: 5, pressed: ['Bolt'] } });
+  assert.equal(moments.length, 4);
+  assert.deepEqual(mainAbilities(you, top, 1).map((a) => a.name), ['Treants']);
+  assert.deepEqual(timingGaps(you, top), [{ name: 'Big', you: [30], top: [2, 80], late: 28 }]);
 });
 
 test('uses are counted by type with their times', async () => {

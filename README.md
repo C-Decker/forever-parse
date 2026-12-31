@@ -42,6 +42,10 @@ The advice comes from fixed rules in `src/analyze.js`, not from an AI model. The
 - World buffs are listed if they appear in a log but never recommended, because Forever removes them in raids.
 - Buffs are recognised by spell ID, then by name. To add one the app misses, edit `src/consumables.js`.
 
+## Cast timeline
+
+The chart shows the boss's casts, both players' pauses, their cooldowns and items, and their main abilities. Boss casts come from each player's own log. Repeats within 4 seconds are drawn as one, and abilities that run for more than 40% of the fight are left out as normal attacks. Fights with many abilities show the 8 rarest. Because two kills never run on the same clock, "each boss ability" matches the first use with the first, the second with the second, and so on. Spell icons load from Wowhead.
+
 ## Gear
 
 Item stats come from Wowhead's tooltips, read when needed and kept in `.cache/` for a week. Each slot shows what the other player's item has over yours, such as "+7 Strength, −3 Agility".

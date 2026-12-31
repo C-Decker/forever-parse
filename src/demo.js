@@ -52,6 +52,20 @@ const SIDES = {
   },
 };
 
+// The slower kill sees everything a little later.
+function bossCasts(start, s) {
+  const plan = [['Sample Slam', 14, 2, 24], ['Sample Roots', 38, 3, 60], ['Sample Storm', 52, 0, 45]];
+  return plan.flatMap(([name, first, cast, every]) => {
+    const out = [];
+    for (let t = first * (s.duration / 180_000); t < s.duration / 1000 - 4; t += every) {
+      const add = (type, at) => out.push({ type, timestamp: start + Math.round(at * 1000), sourceID: 20, ability: { guid: 9000 + first, name } });
+      if (cast) add('begincast', t);
+      add('cast', t + cast);
+    }
+    return out;
+  }).sort((a, b) => a.timestamp - b.timestamp);
+}
+
 function report(code, vars) {
   const s = code.startsWith('demoYou') ? SIDES.you : SIDES.top;
   const encounterID = Number(code.split('x').at(-1));
@@ -77,7 +91,7 @@ function report(code, vars) {
   }));
   return {
     fights: [{ id: fightID, name: bossName(encounterID), encounterID, startTime: start, endTime: end, kill: true, friendlyPlayers: [7] }],
-    masterData: { actors: [{ id: 7, name: s.name, server: 'Normal', subType: 'Rogue' }, { id: 9, name: 'Example Priest', server: 'Normal', subType: 'Priest' }] },
+    masterData: { actors: [{ id: 7, name: s.name, server: 'Normal', subType: 'Rogue' }, { id: 9, name: 'Example Priest', server: 'Normal', subType: 'Priest' }], npcs: [{ id: 20, name: 'Sample Boss', subType: 'Boss' }] },
     playerDetails: { data: { playerDetails: { dps: [{ id: 7, name: s.name, specs: [{ spec: 'Combat' }], combatantInfo: { gear } }] } } },
     output: { data: { entries: [
       { name: 'Melee', total: s.melee, hitCount: 200, critHitCount: 60 },
@@ -91,6 +105,7 @@ function report(code, vars) {
     info: { data: [{ type: 'combatantinfo', sourceID: 7, auras: s.auras, gear, ...s.stats }] },
     received: { data: (s.external ?? []).map((x) => ({ type: 'applybuff', timestamp: start + x.at, sourceID: 9, targetID: 7, ability: { guid: x.guid, name: x.name } })) },
     casts: { data: events },
+    boss: { data: bossCasts(start, s) },
   };
 }
 

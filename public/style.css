@@ -91,8 +91,10 @@ td small.more { color: var(--accent); }
 .key::before { content: ''; display: inline-block; width: 4px; height: 12px; margin-right: 7px; vertical-align: -1px; }
 .key.you::before { background: var(--you); }
 .key.top::before { background: var(--top); }
-.timeline { display: grid; grid-template-columns: minmax(90px, 170px) minmax(0, 1fr); background: var(--panel); padding: 12px; margin-bottom: 16px; }
-.lane-names div { height: 30px; line-height: 30px; font-size: .8125rem; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline { display: grid; grid-template-columns: minmax(118px, 190px) minmax(0, 1fr); background: var(--panel); padding: 12px; margin-bottom: 16px; }
+.lane-names .head, .lane-names .head:not(:first-child) { height: 26px; line-height: 30px; color: var(--accent); font-weight: 700; overflow: visible; }
+.lane-names img { vertical-align: -3px; margin-right: 6px; }
+.lane-names div { height: 24px; line-height: 24px; font-size: .8125rem; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lanes { overflow-x: auto; }
 .lanes svg { display: block; }
 .lanes text { fill: var(--muted); font-size: 12px; }
@@ -103,7 +105,10 @@ rect.top { fill: var(--top); }
 .over.you { stroke: var(--you); }
 .over.top { stroke: var(--top); }
 .hair { stroke: var(--text); }
+.moments tbody th { white-space: normal; }
 .steps th:first-child { width: 110px; white-space: nowrap; }
+.steps.moments th:first-child { width: 24%; white-space: normal; }
+.steps.moments :is(th, td):not(:first-child) { width: 38%; }
 .steps :is(th, td):not(:first-child) { width: 45%; }
 
 /* The menu stays in view: down the left side, or across the top on small screens. */
@@ -126,6 +131,8 @@ rect.top { fill: var(--top); }
   .part { scroll-margin-top: 64px; }
 }
 @media (max-width: 560px) {
+  .timeline { grid-template-columns: 122px minmax(0, 1fr); padding: 8px; }
+  .lane-names div { font-size: .75rem; padding-right: 6px; }
   input, select { font-size: 16px; }
   .home main { padding-top: 14vh; }
 }

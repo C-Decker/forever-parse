@@ -341,7 +341,7 @@ function renderComparison(index) {
     fold('Show every buff and item', el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Buff or item'), el('tbody', {}, buffRows)))),
     ]],
     ['Gear', gearSection(result.gear, you, top)],
-    ['Cast timeline', timelineSection(you, top)],
+    ['Cast timeline', timelineSection(you, top, result.timing)],
     [metric === 'hps' ? 'Healing by ability' : 'Damage by ability', [
     el('h3', {}, metric === 'hps' ? 'Healing by ability' : 'Damage by ability'),
     el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Ability'),

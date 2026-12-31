@@ -1,8 +1,9 @@
 // Both players' casts on one time axis, plus the same casts as a table in 10-second steps.
 import { clock, el, fold } from './dom.js';
 
-const LANES = 14;
-const LANE = 30;
+const LANE = 24;
+const HEAD = 26;
+const MOST = { cooldowns: 8, main: 7 };
 const AXIS = 24;
 const STEP = 10;
 const RANGES = [['First 30 seconds', 30], ['First minute', 60], ['First 2 minutes', 120], ['Full fight', Infinity]];
@@ -20,22 +21,58 @@ function grouped(casts) {
   return [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
 }
 
-function chart(you, top, end, readout) {
+// Spell icons come from Wowhead. A missing one just leaves the name.
+function icon(file) {
+  if (!file) return null;
+  const name = encodeURIComponent(file.replace(/\.jpg$/, '').toLowerCase());
+  const img = el('img', { src: `https://wow.zamimg.com/images/wow/icons/small/${name}.jpg`, alt: '', width: 16, height: 16 });
+  img.addEventListener('error', () => img.remove());
+  return img;
+}
+
+// Each lane holds [start, end] marks for both kills.
+function lanesFor(you, top, end, boss) {
+  const marks = (list) => list.filter((c) => c.t >= 0 && c.t <= end).map((c) => [c.t, Math.min(c.end ?? c.t, end)]);
+  const lane = (name, file, mine, theirs) => ({ name, icon: file, you: marks(mine), top: marks(theirs) });
+  const groups = [];
+  const add = (title, lanes) => {
+    const used = lanes.filter((l) => l.you.length || l.top.length);
+    if (used.length) groups.push({ title, lanes: used });
+  };
+  const named = (list, name) => list.filter((c) => c.name === name);
+  add('Boss', boss.map((b) => lane(b.name, b.icon, named(you.boss, b.name), named(top.boss, b.name))));
+  const gaps = (side) => side.pauses.list.map(([t, to]) => ({ t, end: to }));
+  add('Not casting', [lane('Pauses of 5s or more', null, gaps(you), gaps(top))]);
+
+  const rows = new Map();
+  for (const c of [...you.timeline, ...top.timeline]) {
+    if (c.t >= 0 && !rows.has(c.name)) rows.set(c.name, { name: c.name, icon: c.icon, item: c.item });
+  }
+  // What counts as a cooldown is judged on the whole fight, so lanes keep their place when the range changes.
+  const count = (side, name) => side.timeline.filter((c) => c.t >= 0 && c.name === name).length;
+  const few = Math.max(2, Math.ceil(Math.max(you.duration, top.duration) / 45_000));
+  const all = [...rows.values()].map((r) => ({ ...r, uses: Math.max(count(you, r.name), count(top, r.name)) }));
+  const lanes = (list) => list.map((r) => lane(r.name, r.icon, named(you.timeline, r.name), named(top.timeline, r.name)));
+  add('Cooldowns and items', lanes(all.filter((r) => r.item || r.uses <= few).sort((a, b) => b.uses - a.uses).slice(0, MOST.cooldowns)));
+  add('Main abilities', lanes(all.filter((r) => !r.item && r.uses > few).sort((a, b) => b.uses - a.uses).slice(0, MOST.main)));
+  return groups;
+}
+
+function chart(you, top, end, readout, boss) {
   const sides = [['you', you], ['top', top]];
-  const inRange = (side) => side.timeline.filter((c) => c.t >= 0 && c.t <= end);
-  const totals = new Map();
-  for (const [, side] of sides) {
-    for (const c of inRange(side)) {
-      const row = totals.get(c.name) ?? { name: c.name, count: 0, item: c.item };
-      row.count++;
-      totals.set(c.name, row);
+  const groups = lanesFor(you, top, end, boss);
+  let bottom = 0;
+  for (const g of groups) {
+    bottom += HEAD;
+    for (const l of g.lanes) {
+      l.y = bottom;
+      bottom += LANE;
     }
   }
-  // Potions and runes first: they are few, and easy to miss among the spells.
-  const lanes = [...totals.values()].sort((a, b) => b.item - a.item || b.count - a.count).slice(0, LANES);
-  const height = lanes.length * LANE + AXIS;
-  const labels = el('div', { class: 'lane-names', 'aria-hidden': 'true' }, lanes.map((l) => el('div', { title: l.name }, l.name)));
-  const scroller = el('div', { class: 'lanes', tabindex: 0, role: 'group', 'aria-label': 'Cast timeline. Use the left and right arrow keys to move through the fight. The list below has the same casts.' });
+  const height = bottom + AXIS;
+  const labels = el('div', { class: 'lane-names', 'aria-hidden': 'true' }, groups.flatMap((g) => [
+    el('div', { class: 'head' }, g.title), ...g.lanes.map((l) => el('div', { title: l.name }, icon(l.icon), l.name))]));
+  const scroller = el('div', { class: 'lanes', tabindex: 0, role: 'group', 'aria-label': 'Cast timeline. Use the left and right arrow keys to move through the fight. The lists below have the same casts.' });
 
   let time = null;
   let x = () => 0;
@@ -51,11 +88,12 @@ function chart(you, top, end, readout) {
       const over = time > side.duration / 1000;
       return el('span', { class: `key ${kind}` }, `${label}: `, el('strong', {}, over ? 'Boss dead' : c ? c.name : 'Nothing yet'), !over && c && c.t >= 0 ? ` at ${clock(c.t * 1000)}` : '');
     };
-    readout.replaceChildren(el('strong', {}, clock(time * 1000)), part('you', you, 'You'), part('top', top, top.name));
+    const now = you.boss.filter((c) => c.t <= time && c.end + 3 >= time).map((c) => c.name);
+    readout.replaceChildren(el('strong', {}, clock(time * 1000)), now.length > 0 && el('span', {}, 'Boss: ', el('strong', {}, now.join(', '))) || '', part('you', you, 'You'), part('top', top, top.name));
   }
 
   function draw() {
-    const width = Math.max(scroller.clientWidth || 600, Math.min(end * 5, 2400));
+    const width = Math.max(scroller.clientWidth || 600, Math.min(end * 3, 3000));
     x = (t) => 6 + (t / end) * (width - 12);
     const tick = [5, 10, 15, 30, 60, 120].find((s) => (s / end) * width >= 52) ?? 300;
     const root = svg('svg', { width, height, 'aria-hidden': 'true' });
@@ -63,14 +101,14 @@ function chart(you, top, end, readout) {
       root.append(svg('line', { x1: x(t), x2: x(t), y1: 0, y2: height - AXIS, class: 'grid' }),
         svg('text', { x: x(t), y: height - 7, 'text-anchor': t === 0 ? 'start' : x(t) > width - 20 ? 'end' : 'middle' }, clock(t * 1000)));
     }
-    lanes.forEach((lane, i) => {
-      root.append(svg('line', { x1: 0, x2: width, y1: (i + 1) * LANE, y2: (i + 1) * LANE, class: 'grid' }));
-      sides.forEach(([kind, side], row) => {
-        for (const c of inRange(side)) {
-          if (c.name === lane.name) root.append(svg('rect', { x: x(c.t) - 1.5, y: i * LANE + 4 + row * 12, width: 3, height: 10, rx: 1, class: kind }));
+    for (const lane of groups.flatMap((g) => g.lanes)) {
+      root.append(svg('line', { x1: 0, x2: width, y1: lane.y + LANE, y2: lane.y + LANE, class: 'grid' }));
+      sides.forEach(([kind], row) => {
+        for (const [from, to] of lane[kind]) {
+          root.append(svg('rect', { x: x(from) - 1.5, y: lane.y + 2 + row * 10, width: Math.max(3, x(to) - x(from)), height: 9, class: kind }));
         }
       });
-    });
+    }
     for (const [kind, side] of sides) {
       const over = side.duration / 1000;
       if (over < end) root.append(svg('line', { x1: x(over), x2: x(over), y1: 0, y2: height - AXIS, class: `over ${kind}` }));
@@ -120,22 +158,42 @@ function table(you, top, end) {
     el('thead', {}, el('tr', {}, ['Time', 'You', top.name].map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)));
 }
 
-export function timelineSection(you, top) {
+// What each player pressed around the same boss ability, even when the two kills run at a different pace.
+function momentTable(moments, top) {
+  const cell = ({ t, pressed }) => el('td', { class: pressed.length ? null : 'miss' }, grouped(pressed.map((name) => ({ name }))) || 'Nothing', el('small', {}, `at ${clock(t * 1000)}`));
+  return el('div', { class: 'scroll' }, el('table', { class: 'steps moments' },
+    el('thead', {}, el('tr', {}, ['Boss', 'You pressed', `${top.name} pressed`].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', {}, moments.map((m) => el('tr', {}, el('th', { scope: 'row' }, m.names.join(' + ')), cell(m.you), cell(m.top))))));
+}
+
+function gapLine({ name, you, top, late }, them) {
+  const times = (n) => `${n} time${n === 1 ? '' : 's'}`;
+  const parts = [
+    late >= 8 && `${them} first used it at ${clock(top[0] * 1000)}. You waited until ${clock(you[0] * 1000)}.`,
+    top.length > you.length && `${them} used it ${times(top.length)}, you ${times(you.length)}.`,
+  ].filter(Boolean);
+  return el('li', {}, el('strong', {}, `${name}: `), parts.join(' '));
+}
+
+export function timelineSection(you, top, timing) {
   const full = Math.max(you.duration, top.duration) / 1000;
   const body = el('div');
   const readout = el('p', { class: 'readout' });
   const render = (limit) => {
     const end = Math.min(limit, full);
-    readout.replaceChildren(el('span', { class: 'key you' }, 'You'), el('span', { class: 'key top' }, top.name), el('span', { class: 'muted' }, 'Move across the chart to see what each of you cast.'));
+    readout.replaceChildren(el('span', { class: 'key you' }, 'Your kill'), el('span', { class: 'key top' }, `${top.name}'s kill`), el('span', { class: 'muted' }, 'Move across the chart to see each moment.'));
     const steps = fold('Show every cast, 10 seconds at a time', table(you, top, end));
     steps.open = body.querySelector('details')?.open ?? false;
-    body.replaceChildren(chart(you, top, end, readout), steps);
+    body.replaceChildren(chart(you, top, end, readout, timing.boss), steps);
   };
-  render(60);
+  render(Infinity);
   return [
     el('h3', {}, 'Cast timeline'),
+    timing.gaps.length > 0 && el('h4', {}, 'Biggest timing differences'),
+    timing.gaps.length > 0 && el('ul', { class: 'statlines' }, timing.gaps.map((g) => gapLine(g, top.name))),
     el('label', { class: 'range' }, 'Show', el('select', { onchange: (e) => render(RANGES[e.target.value][1]) },
-      RANGES.map(([label, limit], i) => el('option', { value: i, selected: limit === 60 }, label)))),
+      RANGES.map(([label, limit], i) => el('option', { value: i, selected: limit === Infinity }, label)))),
     readout, body,
-  ];
+    timing.moments.length > 0 && fold('Show what you both pressed at each boss ability', momentTable(timing.moments, top)),
+  ].filter(Boolean);
 }
