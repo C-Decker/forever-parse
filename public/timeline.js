@@ -1,5 +1,5 @@
 // Both players' casts on one time axis, plus the same casts as a table in 10-second steps.
-import { clock, el } from './dom.js';
+import { clock, el, fold } from './dom.js';
 
 const LANES = 14;
 const LANE = 30;
@@ -35,7 +35,7 @@ function chart(you, top, end, readout) {
   const lanes = [...totals.values()].sort((a, b) => b.item - a.item || b.count - a.count).slice(0, LANES);
   const height = lanes.length * LANE + AXIS;
   const labels = el('div', { class: 'lane-names', 'aria-hidden': 'true' }, lanes.map((l) => el('div', { title: l.name }, l.name)));
-  const scroller = el('div', { class: 'lanes', tabindex: 0, role: 'group', 'aria-label': 'Cast timeline. Use the left and right arrow keys to move through the fight. The table below has the same casts.' });
+  const scroller = el('div', { class: 'lanes', tabindex: 0, role: 'group', 'aria-label': 'Cast timeline. Use the left and right arrow keys to move through the fight. The list below has the same casts.' });
 
   let time = null;
   let x = () => 0;
@@ -127,7 +127,9 @@ export function timelineSection(you, top) {
   const render = (limit) => {
     const end = Math.min(limit, full);
     readout.replaceChildren(el('span', { class: 'key you' }, 'You'), el('span', { class: 'key top' }, top.name), el('span', { class: 'muted' }, 'Move across the chart to see what each of you cast.'));
-    body.replaceChildren(chart(you, top, end, readout), table(you, top, end));
+    const steps = fold('Show every cast, 10 seconds at a time', table(you, top, end));
+    steps.open = body.querySelector('details')?.open ?? false;
+    body.replaceChildren(chart(you, top, end, readout), steps);
   };
   render(60);
   return [
