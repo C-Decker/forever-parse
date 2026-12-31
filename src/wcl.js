@@ -10,6 +10,7 @@ export class AppError extends Error {
 
 const CACHE_MS = 10 * 60 * 1000;
 const CACHE_MAX = 300;
+const MAX_RETRIES = 3;
 
 const limitReached = () => new AppError(429, 'RATE_LIMITED',
   'This app has used up its hourly Warcraft Logs allowance. Try again within the hour.');
@@ -55,7 +56,7 @@ export function createWclClient(config, fetchImpl = fetch) {
     return pendingToken;
   }
 
-  async function run(query, variables, retried = false) {
+  async function run(query, variables, tries = 0) {
     const bearer = await getToken();
     const res = await send(`${config.baseUrl}/api/v2/client`, {
       method: 'POST',
@@ -69,17 +70,23 @@ export function createWclClient(config, fetchImpl = fetch) {
           `The API key must be opted in to Warcraft Logs' new rate limits before it can read Forever logs. Do that at ${config.baseUrl}/profile.`);
       }
       token = null;
-      if (!retried) return run(query, variables, true);
+      if (!tries) return run(query, variables, 1);
       throw new AppError(502, 'BAD_KEY', 'Warcraft Logs rejected the API key.');
     }
-    // Can be a short burst limit as well as the hourly one, so wait briefly and try once more.
+    // Can be a short burst limit as well as the hourly one, so wait briefly and try again before giving up.
     if (res.status === 429) {
-      const wait = Number(res.headers.get('retry-after') ?? 2);
-      if (!retried && wait <= 5) {
+      const asked = Number.parseFloat(res.headers.get('retry-after') ?? '');
+      const wait = Number.isFinite(asked) ? asked : 2 ** (tries + 1);
+      if (tries < MAX_RETRIES && wait <= 10) {
         await new Promise((resolve) => { setTimeout(resolve, wait * 1000); });
-        return run(query, variables, true);
+        return run(query, variables, tries + 1);
       }
-      throw new AppError(429, 'RATE_LIMITED', 'Warcraft Logs is limiting requests right now. Try again in a few minutes.');
+      // The headers and text tell an hourly limit from one on the server's address.
+      const headers = [...res.headers].filter(([k]) => /^(retry-after|server|cf-.*|.*ratelimit.*)$/.test(k)).map(([k, v]) => `${k}: ${v}`);
+      console.warn(`Warcraft Logs refused a request (429). ${headers.join('; ')} | ${(await res.text()).replace(/\s+/g, ' ').slice(0, 300)}`);
+      const minutes = Math.ceil(asked / 60);
+      throw new AppError(429, 'RATE_LIMITED', `Warcraft Logs is limiting requests right now. ${asked > 0
+        ? `It says to try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` : 'Try again in a few minutes.'}`);
     }
     // The API answers 404 to callers it does not accept, including keys created or opted in minutes ago.
     if (res.status === 404) {
