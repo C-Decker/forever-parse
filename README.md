@@ -27,6 +27,15 @@ The secret stays on the server and is never sent to the browser.
 
 `render.yaml` sets the app up on [Render](https://render.com)'s free plan. In the Render dashboard choose New, then Blueprint, pick this repository, and enter the client ID and secret when asked.
 
+### Let visitors sign in
+
+Warcraft Logs limits requests per internet address, and Render's free servers share theirs with other customers, so lookups from the server are often refused. To avoid that, visitors can sign in to Warcraft Logs and their own browsers do the lookups:
+
+1. Create a second client at <https://forever.warcraftlogs.com/api/clients/>. Set the redirect URL to your site's address followed by `/login`, for example `https://forever-parse.onrender.com/login`, and tick "Public Client".
+2. Set `WCL_PUBLIC_CLIENT_ID` to its client ID in Render's Environment page. It is not a secret.
+
+The sign-in is kept in the visitor's browser and never reaches this server. Without `WCL_PUBLIC_CLIENT_ID` the server does the lookups with its own key.
+
 The free plan sleeps after 15 minutes without visitors, and the next visit takes about a minute to load. Each visitor can make 150 requests an hour (`REQUESTS_PER_HOUR`).
 
 ## How the advice works

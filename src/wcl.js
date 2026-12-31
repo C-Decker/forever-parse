@@ -17,7 +17,8 @@ const MAX_RETRIES = 3;
 const AT_ONCE = 2; // Warcraft Logs refuses bursts, even from keys with points to spare.
 
 const limitReached = () => new AppError(429, 'RATE_LIMITED',
-  'This app has used up its hourly Warcraft Logs allowance. Try again within the hour.');
+  'The hourly Warcraft Logs allowance is used up. Try again within the hour.');
+const signInAgain = () => new AppError(401, 'SIGN_IN', 'Your Warcraft Logs sign-in has expired. Press Search to sign in again.');
 
 export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHARS) {
   let token = null;
@@ -87,8 +88,9 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
   async function run(query, variables, tries = 0) {
     // Asking again while blocked can make the block last longer.
     if (blockedUntil > Date.now()) throw refused();
-    const bearer = await getToken();
-    const res = await send(`${config.baseUrl}/api/v2/client`, {
+    const bearer = await (config.userToken ?? getToken)();
+    if (!bearer) throw signInAgain();
+    const res = await send(`${config.baseUrl}/api/v2/${config.userToken ? 'user' : 'client'}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ query, variables }),
@@ -99,6 +101,7 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
         throw new AppError(503, 'OPT_IN_REQUIRED',
           `The API key must be opted in to Warcraft Logs' new rate limits before it can read Forever logs. Do that at ${config.baseUrl}/profile.`);
       }
+      if (config.userToken) throw signInAgain();
       token = null;
       if (!tries) return run(query, variables, 1);
       throw new AppError(502, 'BAD_KEY', 'Warcraft Logs rejected the API key.');

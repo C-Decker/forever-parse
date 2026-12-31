@@ -112,3 +112,6 @@ rect.top { fill: var(--top); }
   .home main { padding-top: 14vh; }
   .recent :is(th, td):is(:nth-child(3), :nth-child(5)) { display: none; }
 }
+
+#account { margin: 0 0 8px; }
+#account .link { font-size: inherit; padding: 0; color: var(--muted); }

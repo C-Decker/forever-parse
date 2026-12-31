@@ -1,5 +1,4 @@
 // Item stats from Wowhead's public tooltips, which include Forever's new raid items. Warcraft Logs has none.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // Hotfixes change items now and then.
 const PARALLEL = 6;
@@ -63,22 +62,20 @@ export function parseEnchant(name) {
   return stats;
 }
 
-export function createItemSource(config, fetchImpl = fetch) {
+export function createItemSource(config, fetchImpl = fetch, store = null) {
   const memory = new Map();
 
   async function load(id) {
-    const file = `${config.cacheDir}/item-${id}.json`;
     try {
-      const saved = JSON.parse(await readFile(file, 'utf8'));
-      if (saved.format === FORMAT && Date.now() - saved.time < MAX_AGE_MS) return saved.item;
+      const saved = await store?.read(id);
+      if (saved?.format === FORMAT && Date.now() - saved.time < MAX_AGE_MS) return saved.item;
     } catch { /* Not saved yet, or unreadable: fetch it again. */ }
     const res = await fetchImpl(`${config.itemUrl}/${id}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const item = parseTooltip((await res.json()).tooltip);
     try {
-      await mkdir(config.cacheDir, { recursive: true });
-      await writeFile(file, JSON.stringify({ format: FORMAT, time: Date.now(), item }));
-    } catch { /* A read-only disk only costs a repeat download. */ }
+      await store?.write(id, { format: FORMAT, time: Date.now(), item });
+    } catch { /* Storage that is full or read-only only costs a repeat download. */ }
     return item;
   }
 

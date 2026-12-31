@@ -8,6 +8,7 @@ import { createLimiter } from '../src/limit.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
+import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
 import { compareGear } from '../src/gear.js';
 import { classify } from '../src/consumables.js';
@@ -53,6 +54,19 @@ test('client explains the opt-in, limit and missing-key failures', async () => {
     data: { characterData: { character: { name: 'A', encounterRankings: null } } }, errors: [{ message: 'no database points remaining' }],
   }))('q'), { code: 'RATE_LIMITED' });
   await assert.rejects(createWclClient({ ...config, clientId: '' })('q'), { code: 'NOT_CONFIGURED' });
+});
+
+test('a signed-in visitor uses their own token', async () => {
+  const seen = [];
+  const client = (token, status = 200) => createWclClient({ ...key, userToken: () => token }, async (url, { headers }) => {
+    seen.push([url, headers.authorization]);
+    return reply(status, status === 200 ? { data: { ok: 1 } } : 'Unauthenticated.');
+  });
+  await client('mine')('q');
+  assert.deepEqual(seen, [[`${config.baseUrl}/api/v2/user`, 'Bearer mine']]);
+  await assert.rejects(client('old', 401)('q'), { code: 'SIGN_IN' });
+  await assert.rejects(client(null)('q'), { code: 'SIGN_IN' });
+  assert.equal(seen.length, 2, 'nothing is sent without a token');
 });
 
 test('client sends two requests at a time, and stops asking while blocked', async () => {
@@ -283,10 +297,10 @@ test('item stats are saved to disk and failures are left out', async (t) => {
   const cacheDir = await mkdtemp(`${tmpdir()}/items-`);
   t.after(() => rm(cacheDir, { recursive: true }));
   let calls = 0;
-  const source = () => createItemSource({ cacheDir, itemUrl: 'x' }, async (url) => {
+  const source = () => createItemSource({ itemUrl: 'x' }, async (url) => {
     calls++;
     return url.endsWith('/2') ? reply(500, '') : reply(200, { tooltip: '+7 Strength' });
-  });
+  }, itemFiles(cacheDir));
   const first = await source()([1, 1, 2]);
   assert.deepEqual([...first], [[1, { stats: { strength: 7 }, effect: false }]]);
   await source()([1]);
