@@ -155,17 +155,56 @@ test('character lookup finds the ruleset that matches', async () => {
   await assert.rejects(service(async () => ({ characterData: { c0: null } })).getCharacter({ name: 'x', region: 'us' }), { code: 'CHARACTER_NOT_FOUND' });
 });
 
-test('encounter lists newest kill first with same-spec references', async () => {
+test('encounter lists newest kill first with one group of parses from each rank range', async () => {
   const e = await service().getEncounter({ characterId: 1, encounterId: 900001, metric: 'dps' });
   assert.ok(e.kills[0].date > e.kills[1].date);
   assert.equal(e.selected.code, 'demoYou1x900001');
-  assert.ok(e.similarKillTime);
-  assert.ok(e.references.length >= 3);
-  assert.ok(e.references.every((r) => Math.abs(r.duration - e.selected.duration) <= 10_000));
-  assert.ok(e.references.every((r, i, a) => !i || r.rank > a[i - 1].rank), 'best first');
-  const none = await service().getEncounter({ characterId: 1, encounterId: 900003, metric: 'dps' });
-  assert.equal(none.similarKillTime, false);
-  assert.equal(none.references.length, 3);
+  const { rank, speed } = e.picks;
+  const gap = (r) => Math.abs(r.duration - e.selected.duration);
+  assert.deepEqual([rank.similar, rank.stretched, rank.groups.length, speed.similar, speed.groups.length], [true, false, 2, true, 3]);
+  assert.ok(rank.groups.flat().every((r) => gap(r) <= 30_000 && r.amount > e.selected.amount));
+  assert.ok(speed.groups.flat().every((r) => gap(r) <= 10_000 && r.amount > e.selected.amount));
+  assert.deepEqual(speed.groups.map((g) => g[0].rank), [6, 7, 8], 'best first');
+  const none = (await service().getEncounter({ characterId: 1, encounterId: 900003, metric: 'dps' })).picks;
+  assert.deepEqual([none.rank.similar, none.rank.groups.length, none.speed.similar, none.speed.groups.length], [false, 2, false, 3]);
+});
+
+test('opponents come from ranks 1-5 and 20-30, within 30 seconds, and never did worse', async () => {
+  // Rank n did 1000 - n. The kill being compared did 512 in 192 seconds unless moved.
+  const picks = async (mine, late = () => 0, count = 100) => {
+    const gql = async (q, v) => {
+      if (q.startsWith('query Kills')) {
+        const data = await demoGql(q, v);
+        data.characterData.character.encounterRankings.ranks[0].amount = 1000 - mine;
+        return data;
+      }
+      if (!q.startsWith('query Top')) return demoGql(q, v);
+      const rankings = Array.from({ length: count }, (_, i) => ({
+        name: i + 1 === mine ? 'Sample Rogue' : `P${i + 1}`, amount: 999 - i, duration: 192_000 + late(i + 1) * 1000, report: { code: 'abc', fightID: 1 } }));
+      return { worldData: { encounter: { name: 'B', characterRankings: { hasMorePages: false, rankings } } } };
+    };
+    const e = await service(gql).getEncounter({ characterId: 1, encounterId: 900001, metric: 'dps' });
+    const { groups, similar, stretched } = e.picks.rank;
+    return { first: groups.map((g) => g[0].rank), all: groups.flat().map((r) => r.rank), similar, stretched, othersRanked: e.othersRanked, speed: e.picks.speed.groups.flat().map((r) => r.rank) };
+  };
+  const has = (list, from, to) => list.every((r) => r >= from && r <= to);
+  let p = await picks(80);
+  assert.ok(has([p.first[0]], 1, 5) && has([p.first[1]], 20, 30) && p.first.length === 2);
+  p = await picks(5);
+  assert.deepEqual([p.all.sort(), p.speed.sort()], [[1, 2, 3, 4], [1, 2, 3, 4]], 'rank 5 only meets 1 to 4');
+  assert.equal(p.first.length, 1);
+  p = await picks(22);
+  assert.ok(p.first.length === 2 && has([p.first[1]], 20, 21), 'rank 22 meets 20 or 21, not 23');
+  assert.equal((await picks(12)).first.length, 1, 'nobody at 20 to 30 did better than rank 12');
+  p = await picks(1);
+  assert.deepEqual([p.all, p.othersRanked], [[], true]);
+  assert.deepEqual((await picks(80, (n) => (n === 3 ? 30 : n === 27 ? -30 : 31))).first, [3, 27], '30 seconds counts, 31 does not');
+  assert.deepEqual((await picks(80, (n) => (n < 9 || (n > 17 && n < 33) ? 60 : 0))).first, [9, 17], 'nearest rank when a range has no match');
+  p = await picks(80, (n) => (n < 57 ? 60 : 0));
+  assert.deepEqual([p.first, p.stretched], [[57, 58], true], 'still two when nobody is near ranks 1 to 5');
+  assert.deepEqual((await picks(80, (n) => (n < 13 ? 60 : 0))).first, [13, 20], 'an empty range does not cost the other its place');
+  p = await picks(80, (n) => 40 + n);
+  assert.deepEqual([p.first, p.similar], [[1, 2], false], 'closest kill times when none are within 30 seconds');
 });
 
 test('leaderboard is paged until kill times match', async () => {
@@ -173,12 +212,12 @@ test('leaderboard is paged until kill times match', async () => {
   const gql = async (q, v) => {
     if (!q.startsWith('query Top')) return demoGql(q, v);
     pages.push(v.page);
-    const rankings = Array.from({ length: 100 }, (_, i) => ({ name: `P${v.page}-${i}`, amount: 1, duration: v.page === 3 ? 195_000 : 90_000, report: { code: 'abc', fightID: 1 } }));
+    const rankings = Array.from({ length: 100 }, (_, i) => ({ name: `P${v.page}-${i}`, amount: 999, duration: v.page === 3 ? 195_000 : 90_000, report: { code: 'abc', fightID: 1 } }));
     return { worldData: { encounter: { name: 'B', characterRankings: { hasMorePages: true, rankings } } } };
   };
   const e = await service(gql).getEncounter({ characterId: 1, encounterId: 900001, metric: 'dps' });
   assert.deepEqual(pages, [1, 2, 3]);
-  assert.equal(e.references[0].rank, 201);
+  assert.equal(e.picks.rank.groups[0][0].rank, 201);
 });
 
 test('comparison reports consumables and the reasons for the gap', async () => {

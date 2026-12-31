@@ -4,7 +4,7 @@ import { timelineSection } from './timeline.js';
 const $ = (selector) => document.querySelector(selector);
 const form = $('#search');
 const WANTED = 3;
-const state = { character: null, metric: null, encounter: null, request: 0 };
+const state = { mode: 'rank', character: null, metric: null, encounter: null, request: 0 };
 
 let direct = null; // Looks up logs from this browser. Not used with sample data.
 
@@ -101,14 +101,18 @@ function openEncounter(encounter, kill) {
     });
     if (!current()) return;
     state.encounter = data;
-    if (!data.references.length) throw new Error(`Nobody else has a ranked ${data.spec} ${data.class} parse on this boss yet.`);
-    await loadComparison(data.references, current);
+    if (!data.picks.rank.groups.length) {
+      throw new Error(data.othersRanked ? `This is the best ${data.spec} ${data.class} parse on this boss, so there is nobody better to compare with.`
+        : `Nobody else has a ranked ${data.spec} ${data.class} parse on this boss yet.`);
+    }
+    await loadComparison(data.picks[state.mode].groups, current);
   });
 }
 
 const refKey = (r) => `${r.code}|${r.fightId}|${r.name}`;
 
-async function loadComparison(candidates, current) {
+// Takes one parse from each group: the first whose log can be read.
+async function loadComparison(groups, current, mode = state.mode) {
   const { selected } = state.encounter;
   const load = (top) => api('compare', {
     youCode: selected.code, youFight: selected.fightId, youName: selected.name,
@@ -117,25 +121,49 @@ async function loadComparison(candidates, current) {
     if (err.code !== 'REFERENCE_UNAVAILABLE') throw err;
     return null; // Private or archived, so a spare takes its place.
   });
-  const results = [];
-  for (let i = 0; i < candidates.length && results.length < WANTED; i += WANTED) {
-    results.push(...(await Promise.all(candidates.slice(i, i + WANTED).map(load))).filter(Boolean));
-    if (!current()) return;
-  }
+  const results = (await Promise.all(groups.map(async (group) => {
+    for (const candidate of group) {
+      const result = await load(candidate);
+      if (result || !current()) return result;
+    }
+    return null;
+  }))).filter(Boolean);
+  if (!current()) return;
   if (!results.length) throw new Error('None of those logs can be read. They may be private or archived.');
-  state.results = results.slice(0, WANTED);
+  state.mode = mode;
+  state.results = results;
   renderComparison(0);
 }
 
+const MODES = { rank: ['By rank', 'One parse from rank 1 to 5 and one from rank 20 to 30, within 30 seconds of your kill time.'],
+  speed: ['Same kill time', 'Speed for speed: the best parses within 10 seconds of your kill time.'] };
+
+function modeTabs() {
+  const { picks, spec, class: cls, selected } = state.encounter;
+  const { similar, stretched } = picks[state.mode];
+  const time = clock(selected.duration);
+  const note = !similar ? `No better ${spec} ${cls} parse in the top 500 has a kill time within ${state.mode === 'rank' ? 30 : 10} seconds of yours (${time}). These are the closest kill times.`
+    : stretched ? `Not everyone at those ranks killed it within 30 seconds of your time (${time}), so the nearest ranks that did are used.` : null;
+  return [
+    el('div', { class: 'tabs', role: 'group', 'aria-label': 'How to pick who to compare with' }, Object.entries(MODES).map(([mode, [label]]) => el('button', {
+      type: 'button', 'aria-pressed': String(mode === state.mode),
+      onclick: () => mode !== state.mode && step('Reading those logs…', (current) => loadComparison(picks[mode].groups, current, mode)),
+    }, label))),
+    el('p', { class: 'muted' }, MODES[state.mode][1], ' Only parses better than yours.'),
+    note && el('p', { class: 'notice' }, note),
+  ];
+}
+
 function pickers() {
-  const { kills, selected, references } = state.encounter;
+  const { kills, selected } = state.encounter;
+  const references = state.encounter.picks[state.mode].groups.flat().sort((a, b) => a.rank - b.rank);
   const used = new Set(state.results.map((r) => refKey(r.ref)));
   const boxes = references.map((r) => el('label', { class: 'choice' },
     el('input', { type: 'checkbox', value: refKey(r), checked: used.has(refKey(r)), onchange: update }),
     `#${r.rank} ${r.name}, ${number(r.amount)}, ${clock(r.duration)}`));
   const compare = el('button', { type: 'button', onclick: () => {
     const picked = references.filter((r) => boxes.some((b) => b.firstChild.checked && b.firstChild.value === refKey(r)));
-    step('Reading those logs…', (current) => loadComparison(picked, current));
+    step('Reading those logs…', (current) => loadComparison(picked.map((r) => [r]), current));
   } }, 'Compare these');
   function update() {
     const count = boxes.filter((b) => b.firstChild.checked).length;
@@ -389,7 +417,7 @@ function renderComparison(index) {
   const result = state.results[index];
   const { you, top, metric } = result;
   const unit = metric.toUpperCase();
-  const { encounter, spec, class: cls, selected, similarKillTime } = state.encounter;
+  const { encounter, spec, class: cls, selected } = state.encounter;
   const agree = (title) => state.results.filter((x) => x.tips.some((t) => t.title === title)).length;
   const heads = (first) => el('thead', {}, el('tr', {}, [first, 'You', top.name].map((h) => el('th', { scope: 'col' }, h))));
   const row = (label, a, b) => el('tr', {}, el('th', { scope: 'row' }, label), el('td', {}, a), el('td', {}, b));
@@ -421,8 +449,8 @@ function renderComparison(index) {
         el('a', { href: you.url, target: '_blank', rel: 'noopener' }, 'Your log'), ' · ',
         el('a', { href: top.url, target: '_blank', rel: 'noopener' }, `${top.name}'s log`))),
       el('div', { class: 'parse' }, 'Your parse ', percent(selected.percent))),
+    ...modeTabs(),
     pickers(),
-    !similarKillTime && el('p', { class: 'notice' }, `No ${spec} ${cls} parse in the top 500 has a kill time within 10 seconds of yours (${clock(selected.duration)}). These are the closest.`),
     overview(),
     state.results.length > 1 && el('div', { class: 'tabs', role: 'group', 'aria-label': 'Parse to compare in detail' },
       state.results.map((x, i) => el('button', { type: 'button', 'aria-pressed': String(i === index), onclick: () => renderComparison(i) }, `vs #${x.ref.rank} ${x.top.name}`))),

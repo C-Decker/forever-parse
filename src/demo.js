@@ -122,8 +122,8 @@ export async function demoGql(query, vars = {}) {
     return { characterData: { character: { name: 'Sample Rogue', encounterRankings: { difficulty: 0, ranks: kills(vars.encounter) } } } };
   }
   if (query.startsWith('query Top')) {
-    const rankings = Array.from({ length: 12 }, (_, i) => ({
-      name: i ? `Example Raider ${i + 1}` : 'Paragon Example', amount: 781 - i * 9, duration: (vars.encounter === 900003 ? 100_000 : 171_000) + i * 2500, bracketData: 64,
+    const rankings = Array.from({ length: 30 }, (_, i) => ({
+      name: i ? `Example Raider ${i + 1}` : 'Paragon Example', amount: 781 - i * 9, duration: (vars.encounter === 900003 ? 60_000 : 171_000) + i * 2500, bracketData: 64,
       report: { code: `demoTop${i}x${vars.encounter}`, fightID: 3 }, guild: { name: 'Sample Guild' },
     }));
     return { worldData: { encounter: { name: bossName(vars.encounter), characterRankings: { rankings } } } };

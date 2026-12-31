@@ -35,8 +35,10 @@ The free plan sleeps after 15 minutes without visitors, and the next visit takes
 
 The advice comes from fixed rules in `src/analyze.js`, not from an AI model. They compare deaths, casts per minute, long pauses, ability use, consumables, buff uptime, overhealing and enchants. The five biggest differences are shown.
 
-- Your latest kill is compared with the three highest parses of the same class and spec whose kill time is within 10 seconds of yours. You can pick another kill or other parses.
-- If no parse is that close, the app says so and uses the closest kill times it finds in the top 500.
+- Your latest kill is only ever compared with better parses of the same class and spec. Rank 5 meets ranks 1 to 4. You can pick another kill or other parses.
+- **By rank**: one parse ranked 1 to 5 and one ranked 20 to 30, within 30 seconds of your kill time. If nobody at those ranks fits, the nearest ranks that do are used and the app says so.
+- **Same kill time**: the three best parses within 10 seconds of your kill time.
+- If no better parse in the top 500 is that close, the app says so and uses the closest kill times.
 - Each tip says how many of the compared parses it applies to.
 - Attribute totals are taken at the pull, so they include buffs, food and elixirs.
 - World buffs are listed if they appear in a log but never recommended, because Forever removes them in raids.

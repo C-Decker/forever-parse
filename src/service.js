@@ -8,8 +8,13 @@ import { bossIds, compareDebuffs, readDebuffs } from './debuffs.js';
 
 const HEALER_SPECS = new Set(['Priest:Holy', 'Priest:Discipline', 'Paladin:Holy', 'Druid:Restoration', 'Shaman:Restoration']);
 const PREPULL_MS = 30_000;
-const KILL_TIME_WINDOW_MS = 10_000;
-const WANTED_REFERENCES = 6; // Three to compare, and spares for logs that turn out to be private.
+// Two ways to pick who to compare with. By rank: one parse from each rank range, with a similar kill time.
+const RANK_WINDOW_MS = 30_000;
+const RANK_RANGES = [[1, 5], [20, 30]];
+// By speed: the best parses with nearly the same kill time.
+const SPEED_WINDOW_MS = 10_000;
+const SPEED_PARSES = 3;
+const SPARES = 4; // Logs to try for each place, because some turn out to be private.
 const MAX_RANKING_PAGES = 5;
 
 const squash = (s) => String(s ?? '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -119,8 +124,10 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const cls = (await classes()).get(selected.classId);
     if (!cls) throw new AppError(502, 'WCL_ERROR', 'Warcraft Logs did not say which class this kill was played on.');
 
-    // Page through the leaderboard, best first, until there are enough parses with a similar kill time.
-    const isSimilar = (r) => Math.abs(r.duration - selected.duration) <= KILL_TIME_WINDOW_MS;
+    // Page through the leaderboard, best first. Only parses better than this kill are worth comparing with.
+    const distance = (r) => Math.abs(r.duration - selected.duration);
+    const within = (ms) => ranked.filter((r) => distance(r) <= ms);
+    let othersRanked = false;
     const ranked = [];
     let encounterName;
     for (let page = 1; page <= MAX_RANKING_PAGES; page++) {
@@ -134,21 +141,49 @@ export function createService(gql, config, getItems = async () => new Map()) {
       encounterName = top.worldData?.encounter?.name;
       for (const [i, r] of (board?.rankings ?? []).entries()) {
         if (!r.report?.code || squash(r.name) === squash(character.name)) continue;
+        othersRanked = true;
+        if (r.amount <= selected.amount) continue;
         ranked.push({
           rank: (page - 1) * 100 + i + 1, name: r.name, code: r.report.code, fightId: r.report.fightID,
           amount: r.amount, duration: r.duration, itemLevel: r.bracketData || null, guild: r.guild?.name ?? null,
         });
       }
-      if (!board?.hasMorePages || ranked.filter(isSimilar).length >= WANTED_REFERENCES) break;
+      const restIsWorse = (board?.rankings ?? []).at(-1)?.amount <= selected.amount;
+      if (!board?.hasMorePages || restIsWorse || (within(RANK_WINDOW_MS).length >= RANK_RANGES.length && within(SPEED_WINDOW_MS).length >= SPEED_PARSES)) break;
     }
-    const similar = ranked.filter(isSimilar);
-    const distance = (r) => Math.abs(r.duration - selected.duration);
-    const references = (similar.length ? similar : ranked.sort((a, b) => distance(a) - distance(b)).slice(0, 3)).slice(0, 10);
+    const byTime = [...ranked].sort((a, b) => distance(a) - distance(b));
     return {
       encounter: { id: encounterId, name: encounterName },
       metric, class: cls.name, spec: selected.spec, kills, selected,
-      references, similarKillTime: similar.length > 0,
+      picks: { rank: pickByRank(within(RANK_WINDOW_MS), byTime), speed: pickBySpeed(within(SPEED_WINDOW_MS), byTime) }, othersRanked,
     };
+  }
+
+  // Shares a list out over the places to fill, in order. Later ones are spares.
+  const deal = (list, places) => Array.from({ length: places }, (_, p) => list.filter((_, i) => i % places === p).slice(0, SPARES))
+    .filter((group) => group.length);
+
+  // `byTime` holds every better parse, closest kill time first.
+  function pickByRank(similar, byTime) {
+    // A range only counts if someone that far down still did better.
+    const ranges = RANK_RANGES.filter(([from]) => byTime.some((r) => r.rank >= from));
+    if (!similar.length) return { similar: false, stretched: false, groups: deal(byTime, ranges.length) };
+    const outside = (r, [from, to]) => Math.max(from - r.rank, r.rank - to, 0);
+    const nearest = (r) => ranges.reduce((best, g) => (outside(r, g) < outside(r, best) ? g : best));
+    const order = byTime.filter((r) => similar.includes(r));
+    const closest = (list, g) => [...list].sort((a, b) => outside(a, g) - outside(b, g)).slice(0, SPARES);
+    const groups = ranges.map((g) => closest(order.filter((r) => nearest(r) === g), g));
+    // Slow kills can have nobody near one of the ranges. Its place then goes to the next nearest parse.
+    const filled = groups.map((group, i) => (group.length ? group : closest(order.filter((r) => !groups.some((g) => g[0] === r)), ranges[i])));
+    return {
+      similar: true,
+      stretched: filled.some((group, i) => !group.length || outside(group[0], ranges[i]) > 0),
+      groups: filled.filter((g) => g.length).sort((a, b) => a[0].rank - b[0].rank),
+    };
+  }
+
+  function pickBySpeed(similar, byTime) {
+    return { similar: similar.length > 0, stretched: false, groups: deal(similar.length ? similar : byTime, SPEED_PARSES) };
   }
 
   async function loadPerformance({ code, fightId, name }, metric) {
