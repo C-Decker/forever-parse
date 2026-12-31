@@ -6,10 +6,10 @@ const form = $('#search');
 const WANTED = 3;
 const state = { character: null, metric: null, encounter: null, request: 0 };
 
-let direct = null; // Set when visitors sign in and their own browser does the lookups.
+let direct = null; // Looks up logs from this browser. Not used with sample data.
 
 async function api(path, params) {
-  if (direct && path !== 'config') return direct.api(path, params);
+  if (direct && path !== 'config') return direct(path, params);
   const clean = Object.entries(params).filter(([, v]) => v != null && v !== '');
   let res;
   try {
@@ -51,9 +51,6 @@ function percent(value) {
 
 function search(metric) {
   const query = Object.fromEntries(new FormData(form));
-  if (direct && !direct.isSignedIn()) {
-    return step('Taking you to Warcraft Logs to sign in…', () => direct.signIn(`?${new URLSearchParams(query)}`));
-  }
   const address = `?${new URLSearchParams(query)}`;
   // The Back button returns to the home screen or the character before this one.
   if (address !== location.search) history.pushState(null, '', address);
@@ -348,43 +345,17 @@ function renderComparison(index) {
 form.addEventListener('submit', (e) => { e.preventDefault(); search(); });
 addEventListener('popstate', () => location.reload());
 
-function showAccount() {
-  $('#account').hidden = false;
-  $('#account').replaceChildren(...(direct.isSignedIn()
-    ? [el('button', { type: 'button', class: 'link', onclick: () => { direct.signOut(); showAccount(); } }, 'Sign out of Warcraft Logs')]
-    : ['The first search asks you to sign in to Warcraft Logs. A free account is enough.']));
-}
-
-function fillForm() {
-  const saved = new URLSearchParams(location.search);
-  for (const key of ['name', 'region', 'ruleset']) if (saved.get(key)) form.elements[key].value = saved.get(key);
-  if (!form.region.value) form.region.selectedIndex = 0;
-}
-
-let ready = true;
-let signInConfig;
 await step('', async () => {
   const config = await api('config', {});
+  if (config.direct) direct = (await import('./direct.js')).createDirectApi(config.direct);
   $('#demo').hidden = !config.demo;
   form.region.append(...config.regions.map((r) => el('option', { value: r }, r.toUpperCase())));
   form.ruleset.append(...config.rulesets.map((r) => el('option', { value: r }, r.split('-').map((w) => (w === 'pvp' ? 'PvP' : w[0].toUpperCase() + w.slice(1))).join(' '))));
   const labels = { us: 'US', eu: 'Europe', kr: 'Korea', tw: 'Taiwan', cn: 'China' };
   for (const o of form.region.options) o.textContent = labels[o.value] ?? o.textContent;
-  signInConfig = config.signIn;
-  fillForm();
+  const saved = new URLSearchParams(location.search);
+  for (const key of ['name', 'region', 'ruleset']) if (saved.get(key)) form[key].value = saved.get(key);
+  if (!form.region.value) form.region.selectedIndex = 0;
   if (config.demo && !form.elements.name.value) form.elements.name.value = 'Sample Rogue';
 });
-if (signInConfig) {
-  await step('', async () => {
-    const module = await import('./direct.js');
-    direct = { ...module, api: module.createDirectApi(signInConfig), signIn: (address) => module.signIn(signInConfig, address) };
-    try {
-      await module.finishSignIn(signInConfig);
-    } finally {
-      ready = direct.isSignedIn();
-      showAccount();
-      fillForm();
-    }
-  });
-}
-if (ready && new URLSearchParams(location.search).get('name')) search();
+if (new URLSearchParams(location.search).get('name')) search();

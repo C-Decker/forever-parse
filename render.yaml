@@ -15,9 +15,6 @@ services:
         sync: false
       - key: WCL_CLIENT_SECRET
         sync: false
-      # A Public Client's ID, with the redirect URL https://<your address>/login. See the README.
-      - key: WCL_PUBLIC_CLIENT_ID
-        sync: false
       - key: WCL_TOKEN_URL
         value: https://www.warcraftlogs.com/oauth/token
       # Render's proxy sets this. X-Forwarded-For can be faked by the visitor.

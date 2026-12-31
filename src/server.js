@@ -14,8 +14,7 @@ const FILES = {
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
   '/timeline.js': ['timeline.js', 'text/javascript; charset=utf-8'],
   '/direct.js': ['direct.js', 'text/javascript; charset=utf-8'],
-  '/login': ['index.html', 'text/html; charset=utf-8'], // Where Warcraft Logs sends people after they sign in.
-  // The browser runs these itself when visitors sign in.
+  // Visitors' browsers run these to look up logs themselves.
   ...Object.fromEntries(['wcl', 'service', 'consumables', 'weights', 'analyze', 'gear', 'items']
     .map((name) => [`/lib/${name}.js`, [`../src/${name}.js`, 'text/javascript; charset=utf-8']])),
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -53,7 +52,7 @@ function readers(params) {
   return { text, int, oneOf, log };
 }
 
-export function createApp(service, { demo = false, clientIpHeader = '', requestsPerHour = Infinity, publicClientId = '' } = {}) {
+export function createApp(service, { demo = false, clientIpHeader = '', requestsPerHour = Infinity, getToken = null } = {}) {
   const allow = createLimiter(requestsPerHour);
   // If the proxy header is configured but missing, there is no way to tell visitors apart, so nobody is limited.
   const visitor = (req) => (clientIpHeader ? req.headers[clientIpHeader] : req.socket.remoteAddress);
@@ -61,8 +60,9 @@ export function createApp(service, { demo = false, clientIpHeader = '', requests
   const routes = {
     '/api/config': async () => ({
       demo, regions: config.regions, rulesets: config.rulesets,
-      ...(publicClientId && !demo ? { signIn: { publicClientId, baseUrl: config.baseUrl, itemUrl: config.itemUrl, zones: config.zones, rulesets: config.rulesets } } : {}),
+      ...(getToken ? { direct: { baseUrl: config.baseUrl, itemUrl: config.itemUrl, zones: config.zones, rulesets: config.rulesets } } : {}),
     }),
+    ...(getToken ? { '/api/token': getToken } : {}),
     '/api/character': (r) => service.getCharacter({
       name: r.text('name'), region: r.oneOf('region', config.regions),
       ruleset: r.oneOf('ruleset', config.rulesets, true), metric: r.oneOf('metric', ['dps', 'hps'], true),
@@ -108,8 +108,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sample = demo && await import('./demo.js');
   const gql = demo ? sample.demoGql : createWclClient(config);
   const items = demo ? sample.demoItems : createItemSource(config, fetch, itemFiles(config.cacheDir));
-  createApp(createService(gql, config, items), { ...config, demo }).listen(config.port, () => {
+  createApp(createService(gql, config, items), { ...config, demo, getToken: demo ? null : gql.token }).listen(config.port, () => {
     console.log(`WoW Forever Parse${demo ? ' (sample data)' : ''}: http://localhost:${config.port}`);
-    if (!demo && !config.publicClientId && !(config.clientId && config.clientSecret)) console.warn('No Warcraft Logs API key set. See the README.');
+    if (!demo && !(config.clientId && config.clientSecret)) console.warn('No Warcraft Logs API key set. See the README.');
   });
 }

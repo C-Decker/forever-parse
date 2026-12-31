@@ -15,8 +15,6 @@ export const config = {
   // Behind a host's proxy, the header holding the visitor's address. Unset, the connection's own address is used.
   clientIpHeader: (process.env.CLIENT_IP_HEADER || '').toLowerCase(),
   requestsPerHour: Number(process.env.REQUESTS_PER_HOUR) || 150,
-  // A "Public Client" ID. With it, visitors sign in and their own browsers do the lookups.
-  publicClientId: process.env.WCL_PUBLIC_CLIENT_ID || '',
   clientId: process.env.WCL_CLIENT_ID || '',
   clientSecret: process.env.WCL_CLIENT_SECRET || '',
   itemUrl: 'https://nether.wowhead.com/forever/tooltip/item',

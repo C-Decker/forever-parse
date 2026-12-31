@@ -17,8 +17,7 @@ const MAX_RETRIES = 3;
 const AT_ONCE = 2; // Warcraft Logs refuses bursts, even from keys with points to spare.
 
 const limitReached = () => new AppError(429, 'RATE_LIMITED',
-  'The hourly Warcraft Logs allowance is used up. Try again within the hour.');
-const signInAgain = () => new AppError(401, 'SIGN_IN', 'Your Warcraft Logs sign-in has expired. Press Search to sign in again.');
+  'This site has used up its hourly Warcraft Logs allowance. Try again within the hour.');
 
 export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHARS) {
   let token = null;
@@ -58,6 +57,10 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
   }
 
   async function requestToken() {
+    if (config.requestToken) { // In the browser, our server hands out the token.
+      token = await config.requestToken();
+      return token.value;
+    }
     if (!config.clientId || !config.clientSecret) {
       throw new AppError(503, 'NOT_CONFIGURED',
         'This server has no Warcraft Logs API key yet. Set WCL_CLIENT_ID and WCL_CLIENT_SECRET in .env (see the README), or run "npm run demo" to look around with sample data.');
@@ -88,9 +91,8 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
   async function run(query, variables, tries = 0) {
     // Asking again while blocked can make the block last longer.
     if (blockedUntil > Date.now()) throw refused();
-    const bearer = await (config.userToken ?? getToken)();
-    if (!bearer) throw signInAgain();
-    const res = await send(`${config.baseUrl}/api/v2/${config.userToken ? 'user' : 'client'}`, {
+    const bearer = await getToken();
+    const res = await send(`${config.baseUrl}/api/v2/client`, {
       method: 'POST',
       headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ query, variables }),
@@ -101,7 +103,6 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
         throw new AppError(503, 'OPT_IN_REQUIRED',
           `The API key must be opted in to Warcraft Logs' new rate limits before it can read Forever logs. Do that at ${config.baseUrl}/profile.`);
       }
-      if (config.userToken) throw signInAgain();
       token = null;
       if (!tries) return run(query, variables, 1);
       throw new AppError(502, 'BAD_KEY', 'Warcraft Logs rejected the API key.');
@@ -143,7 +144,7 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
     cache.delete(key);
   }
 
-  return function gql(query, variables = {}) {
+  function gql(query, variables = {}) {
     const key = JSON.stringify([query, variables]);
     const hit = cache.get(key);
     drop(key);
@@ -172,5 +173,11 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
     cache.set(key, entry);
     entry.promise.catch(() => { if (current()) drop(key); });
     return entry.promise;
+  }
+  // For visitors' browsers. It can only read public logs, and does not reveal the secret.
+  gql.token = async () => {
+    await getToken();
+    return token;
   };
+  return gql;
 }

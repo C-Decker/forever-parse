@@ -56,17 +56,26 @@ test('client explains the opt-in, limit and missing-key failures', async () => {
   await assert.rejects(createWclClient({ ...config, clientId: '' })('q'), { code: 'NOT_CONFIGURED' });
 });
 
-test('a signed-in visitor uses their own token', async () => {
+test('the server hands browsers a token, never the secret', async (t) => {
+  const gql = createWclClient(key, async () => reply(200, { access_token: 'pass', expires_in: 3600 }));
+  const server = createApp(service(), { getToken: gql.token }).listen(0);
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://localhost:${server.address().port}`;
+  const body = await (await fetch(`${base}/api/token`)).json();
+  assert.deepEqual(Object.keys(body).sort(), ['expires', 'value']);
+  assert.equal(body.value, 'pass');
+  const settings = await (await fetch(`${base}/api/config`)).text();
+  assert.ok(settings.includes('direct') && !settings.includes('secret'));
+  assert.equal((await fetch(`${base}/lib/config.js`)).status, 404);
+
   const seen = [];
-  const client = (token, status = 200) => createWclClient({ ...key, userToken: () => token }, async (url, { headers }) => {
+  const browser = createWclClient({ baseUrl: 'https://x', requestToken: async () => body }, async (url, { headers }) => {
     seen.push([url, headers.authorization]);
-    return reply(status, status === 200 ? { data: { ok: 1 } } : 'Unauthenticated.');
+    return reply(200, { data: { ok: 1 } });
   });
-  await client('mine')('q');
-  assert.deepEqual(seen, [[`${config.baseUrl}/api/v2/user`, 'Bearer mine']]);
-  await assert.rejects(client('old', 401)('q'), { code: 'SIGN_IN' });
-  await assert.rejects(client(null)('q'), { code: 'SIGN_IN' });
-  assert.equal(seen.length, 2, 'nothing is sent without a token');
+  await browser('q');
+  assert.deepEqual(seen, [['https://x/api/v2/client', 'Bearer pass']]);
 });
 
 test('client sends two requests at a time, and stops asking while blocked', async () => {
