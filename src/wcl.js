@@ -8,17 +8,21 @@ export class AppError extends Error {
   }
 }
 
-const CACHE_MS = 10 * 60 * 1000;
-const CACHE_MAX = 300;
+const MINUTE = 60 * 1000;
+const CACHE_MS = 10 * MINUTE;
+// Every answer kept is points saved. Finished fights and the class list hardly change, and leaderboards move slowly.
+const KEEP = { Classes: 24 * 60 * MINUTE, Fight: 24 * 60 * MINUTE, Performance: 24 * 60 * MINUTE, Top: 6 * 60 * MINUTE };
+const CACHE_CHARS = 40_000_000; // Of JSON text. The free server has 512 MB, and parsed answers take several times their text.
 const MAX_RETRIES = 3;
 
 const limitReached = () => new AppError(429, 'RATE_LIMITED',
   'This app has used up its hourly Warcraft Logs allowance. Try again within the hour.');
 
-export function createWclClient(config, fetchImpl = fetch) {
+export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHARS) {
   let token = null;
   let pendingToken = null;
   const cache = new Map();
+  let stored = 0;
 
   async function send(url, options) {
     try {
@@ -94,7 +98,8 @@ export function createWclClient(config, fetchImpl = fetch) {
         `Warcraft Logs did not accept this API key for Forever logs. Check that it is opted in at ${config.baseUrl}/profile. A new key can take a few minutes to start working.`);
     }
     if (!res.ok) throw new AppError(502, 'WCL_ERROR', `Warcraft Logs returned an error (HTTP ${res.status}).`);
-    const body = await res.json();
+    const text = await res.text();
+    const body = JSON.parse(text);
     // Rankings have their own allowance. Past it the API still answers 200, with nulls that look like "no kills".
     if (body.errors?.some((e) => /no database points/i.test(e.message))) throw limitReached();
     // Lookups that miss come back as an error next to usable data, so only fail when nothing was returned.
@@ -102,21 +107,42 @@ export function createWclClient(config, fetchImpl = fetch) {
     if (body.errors?.length && !hasData) {
       throw new AppError(502, 'WCL_ERROR', `Warcraft Logs: ${body.errors[0].message}`);
     }
-    return { data: body.data, partial: Boolean(body.errors?.length) };
+    return { data: body.data, partial: Boolean(body.errors?.length), size: text.length };
+  }
+
+  function drop(key) {
+    stored -= cache.get(key)?.size ?? 0;
+    cache.delete(key);
   }
 
   return function gql(query, variables = {}) {
     const key = JSON.stringify([query, variables]);
     const hit = cache.get(key);
-    if (hit && hit.expires > Date.now()) return hit.promise;
-    cache.delete(key);
-    const promise = run(query, variables).then(({ data, partial }) => {
-      if (partial) cache.delete(key);
+    drop(key);
+    if (hit && hit.expires > Date.now()) {
+      // Put back at the end, so the answers nobody asks for are the first to go.
+      cache.set(key, hit);
+      stored += hit.size;
+      return hit.promise;
+    }
+    const entry = { size: 0, expires: Date.now() + (KEEP[/^query (\w+)/.exec(query)?.[1]] ?? CACHE_MS) };
+    const current = () => cache.get(key) === entry;
+    entry.promise = run(query, variables).then(({ data, partial, size }) => {
+      if (!current()) return data;
+      if (partial) {
+        drop(key);
+        return data;
+      }
+      entry.size = size;
+      stored += size;
+      for (const oldest of cache.keys()) {
+        if (stored <= maxChars) break;
+        drop(oldest);
+      }
       return data;
     });
-    cache.set(key, { promise, expires: Date.now() + CACHE_MS });
-    promise.catch(() => cache.delete(key));
-    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-    return promise;
+    cache.set(key, entry);
+    entry.promise.catch(() => { if (current()) drop(key); });
+    return entry.promise;
   };
 }

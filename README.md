@@ -49,7 +49,7 @@ Slots are ranked with [Swing Timer's stat weights](https://swingtimer.com/wow-fo
 ## Limits
 
 - Only public logs with ranked kills can be compared.
-- API points are shared by everyone using the server. In testing a free key (1,000 points and 250 database points an hour) covered only about 8 to 10 players an hour. Answers are kept in memory for 10 minutes to save points.
+- API points are shared by everyone using the server. In testing a free key (1,000 points and 250 database points an hour) covered only about 8 to 10 players an hour. To save points, fights are remembered for a day, leaderboards for 6 hours and everything else for 10 minutes. This memory is cleared whenever the server restarts or sleeps.
 
 ## Tests
 

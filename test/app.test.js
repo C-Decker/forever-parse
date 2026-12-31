@@ -55,6 +55,28 @@ test('client explains the opt-in, limit and missing-key failures', async () => {
   await assert.rejects(createWclClient({ ...config, clientId: '' })('q'), { code: 'NOT_CONFIGURED' });
 });
 
+test('client remembers finished fights for longer, and forgets the oldest when full', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  let sent = 0;
+  const api = async (url) => {
+    if (isToken(url)) return reply(200, { access_token: 't', expires_in: 1e6 });
+    sent++;
+    return reply(200, { data: { text: 'x'.repeat(100) } });
+  };
+  const count = async (gql, ...queries) => { sent = 0; for (const [q, v] of queries) await gql(q, v); return sent; };
+  const gql = createWclClient(key, api);
+  const [fight, find] = [['query Fight { a }', {}], ['query Find { a }', {}]];
+  assert.equal(await count(gql, fight, find, fight, find), 2);
+  t.mock.timers.tick(60 * 60 * 1000);
+  assert.equal(await count(gql, fight), 0);
+  assert.equal(await count(gql, find), 1);
+  const small = createWclClient(key, api, 300);
+  const page = (n) => ['query Top { a }', { n }];
+  assert.equal(await count(small, page(1), page(2), page(1), page(3)), 3);
+  assert.equal(await count(small, page(1), page(3)), 0);
+  assert.equal(await count(small, page(2)), 1);
+});
+
 test('client keeps usable data when one lookup fails', async () => {
   const gql = createWclClient(key, async (url) => (isToken(url)
     ? reply(200, { access_token: 't', expires_in: 3600 })
