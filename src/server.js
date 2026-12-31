@@ -16,7 +16,7 @@ const FILES = {
   '/timeline.js': ['timeline.js', 'text/javascript; charset=utf-8'],
   '/direct.js': ['direct.js', 'text/javascript; charset=utf-8'],
   // Visitors' browsers run these to look up logs themselves.
-  ...Object.fromEntries(['wcl', 'service', 'consumables', 'weights', 'analyze', 'gear', 'items', 'boss', 'debuffs']
+  ...Object.fromEntries(['wcl', 'service', 'consumables', 'weights', 'analyze', 'gear', 'items', 'boss', 'debuffs', 'raid-buffs']
     .map((name) => [`/lib/${name}.js`, [`../src/${name}.js`, 'text/javascript; charset=utf-8']])),
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };

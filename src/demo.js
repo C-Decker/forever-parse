@@ -37,6 +37,7 @@ const SIDES = {
     talents: [[1, 5], [2, 3], [3, 1], [4, 2]],
     name: 'Sample Rogue', duration: 192_000, every: 3100, pauses: [60_000, 120_000], ilvl: 60, enchanted: false, oil: 0,
     spells: [['Sinister Strike', 38_000, 0.62], ['Eviscerate', 17_500, 0.18], ['Slice and Dice', 0, 0.2]],
+    windfury: 0.6,
     debuffs: [['Sunder Armor', 0.71], ['Faerie Fire', 0.9], ['Demoralizing Shout', 0.4], ['Corruption', 0.8]],
     melee: 42_800, sliceUptime: 0.66,
     auras: [aura(17538, 'Elixir of the Mongoose'), aura(24799, 'Well Fed'), aura(21850, 'Gift of the Wild'), aura(25289, 'Battle Shout')],
@@ -46,6 +47,7 @@ const SIDES = {
     talents: [[1, 5], [2, 5], [3, 1], [5, 1]],
     name: 'Paragon Example', duration: 171_000, every: 2250, pauses: [], ilvl: 64, enchanted: true, oil: 2506,
     spells: [['Sinister Strike', 47_000, 0.6], ['Eviscerate', 27_500, 0.2], ['Slice and Dice', 0, 0.14], ['Adrenaline Rush', 0, 0.02], ['Blade Flurry', 0, 0.04]],
+    windfury: 1,
     debuffs: [['Curse of the Elements', 0.98], ['Sunder Armor', 0.97], ['Faerie Fire', 0.92], ['Demoralizing Shout', 0.7]],
     melee: 59_000, sliceUptime: 0.94,
     auras: [aura(17628, 'Supreme Power'), aura(17538, 'Elixir of the Mongoose'), aura(16323, 'Juju Power'), aura(24799, 'Well Fed'),
@@ -111,6 +113,7 @@ function report(code, vars) {
     received: { data: (s.external ?? []).map((x) => ({ type: 'applybuff', timestamp: start + x.at, sourceID: 9, targetID: 7, ability: { guid: x.guid, name: x.name } })) },
     casts: { data: events },
     boss: { data: bossCasts(start, s) },
+    windfury: { data: Array.from({ length: Math.floor((s.duration * s.windfury) / 2000) }, (_, i) => ({ type: 'damage', timestamp: start + 1000 + i * 2000, sourceID: i % 6 ? 9 : 7 })) },
     debuffs20: { data: { auras: s.debuffs.map(([name, part]) => ({ name, bands: [{ startTime: start, endTime: start + s.duration * part }] })) } },
   };
 }

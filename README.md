@@ -48,6 +48,10 @@ The advice comes from fixed rules in `src/analyze.js`, not from an AI model. The
 
 Logs hold each talent's ID and rank. Names and descriptions come from Wowhead's WoW Forever talent calculator, which the server reads once a day. Your talent trees are drawn beside one other player's at a time, laid out as in the game.
 
+## Raid buffs
+
+Logs do not record Windfury Totem as a buff, so its uptime is worked out from the extra attacks it gives the raid: ten seconds without one counts as down. Other totems cannot be timed, because Totemic Call does not say which totems it placed.
+
 ## Debuffs on the boss
 
 Uptime of the debuffs that help the whole raid, yours against theirs. Only bosses count, not adds. In fights with several bosses, the boss that had the debuff longest is used. The list is in `src/debuffs.js`.

@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
 import { createTalentSource, parseTalents } from '../src/talents.js';
+import { compareRaidBuffs, readWindfury } from '../src/raid-buffs.js';
 import { bossIds, readDebuffs } from '../src/debuffs.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
@@ -335,6 +336,22 @@ test('debuffs count bosses only, merge overlaps and leave out personal ones', as
   const { debuffs: groups } = await service().compare(pair);
   assert.deepEqual(groups.map((g) => g.rows.map((r) => [r.name, r.you, r.top])),
     [[['Curse of the Elements', 0, 98], ['Sunder Armor', 71, 97], ['Faerie Fire', 90, 92]], [['Demoralizing Shout', 40, 70]]]);
+});
+
+test('raid buffs merge group versions, and windfury is timed from its extra attacks', async () => {
+  const fight = { startTime: 1000, endTime: 101_000 };
+  const hit = (s, sourceID = 9) => ({ timestamp: 1000 + s * 1000, sourceID });
+  const steady = Array.from({ length: 10 }, (_, i) => hit(5 + i * 5, i ? 9 : 7));
+  assert.deepEqual(readWindfury([...steady, hit(-5), hit(80, 7), hit(85)], fight, 7), { uptime: 55, attacks: 2 }, 'up for 0-50 and 80-85');
+  assert.deepEqual(readWindfury([], fight, 7), { uptime: 0, attacks: 0 });
+  const side = (buffs, attacks = 0) => ({ hasPullSnapshot: true, windfury: { uptime: 90, attacks },
+    consumables: buffs.map(([name, uptime]) => ({ category: 'raid', name, uptime, atPull: true })) });
+  const r = compareRaidBuffs(side([['Greater Blessing of Kings', 100], ['Prayer of Fortitude', 100], ['Battle Shout', 60]]), side([['Blessing of Kings', 100], ['Power Word: Fortitude', 98], ['Battle Shout', 99], ['Trueshot Aura', 100]]));
+  assert.equal(r.windfury, null, 'no row for players it does nothing for');
+  assert.deepEqual(r.both, ['Blessing of Kings', 'Fortitude']);
+  assert.deepEqual(r.rows.map((b) => [b.name, b.you.uptime, b.top.uptime]), [['Trueshot Aura', 0, 100], ['Battle Shout', 60, 99]]);
+  const { raidBuffs } = await service().compare(pair);
+  assert.ok(raidBuffs.windfury.you.uptime < raidBuffs.windfury.top.uptime);
 });
 
 test('uses are counted by type with their times', async () => {

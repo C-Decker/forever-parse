@@ -10,7 +10,6 @@ export const CATEGORIES = [
   { id: 'weapon', label: 'Weapon oil, stone or imbue' },
   { id: 'potion', label: 'Potions & on-use items' },
   { id: 'external', label: 'Cooldowns from other players' },
-  { id: 'raid', label: 'Raid & class buffs' },
   { id: 'world', label: 'World buffs' },
 ];
 

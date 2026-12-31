@@ -4,6 +4,7 @@ import { classify, countUses, EXTERNAL_BUFFS, tempEnchantName } from './consumab
 import { weightsFor } from './weights.js';
 import { analyze } from './analyze.js';
 import { bossMoments, mainAbilities, mainAdds, readAdds, readBossCasts, timingGaps } from './boss.js';
+import { compareRaidBuffs, readWindfury } from './raid-buffs.js';
 import { bossIds, compareDebuffs, readDebuffs } from './debuffs.js';
 
 const HEALER_SPECS = new Set(['Priest:Holy', 'Priest:Discipline', 'Paladin:Holy', 'Druid:Restoration', 'Shaman:Restoration']);
@@ -215,6 +216,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
       received: events(dataType: Buffs, ${args}, filterExpression: $external, useAbilityIDs: false, limit: 2000) { data }
       casts: events(dataType: Casts, sourceID: $source, startTime: $start, endTime: $end, limit: 10000, useAbilityIDs: false) { data }
       boss: events(dataType: Casts, hostilityType: Enemies, fightIDs: $fights, limit: 5000, useAbilityIDs: false) { data }
+      windfury: events(dataType: DamageDone, fightIDs: $fights, filterExpression: "ability.name = \\"Windfury Totem\\"", limit: 5000, useAbilityIDs: false) { data }
       ${bosses.map((id) => `debuffs${id}: table(dataType: Debuffs, hostilityType: Enemies, fightIDs: $fights, sourceID: ${Number(id)})`).join('\n      ')}
     } } }`;
     const detail = (await gql(query, {
@@ -227,7 +229,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const names = new Map((report.masterData?.actors ?? []).map((a) => [a.id, a.name]));
     const enemies = [detail.boss?.data ?? [], report.masterData?.npcs ?? [], fight];
     return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(...enemies), adds: readAdds(...enemies),
-      bosses: bosses.length, debuffs: readDebuffs(bosses.map((id) => detail[`debuffs${id}`]), fight) };
+      windfury: readWindfury(detail.windfury?.data ?? [], fight, actor.id), bosses: bosses.length, debuffs: readDebuffs(bosses.map((id) => detail[`debuffs${id}`]), fight) };
   }
 
   function summarize({ code, fight, actor, details, detail, name, names }) {
@@ -263,6 +265,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     for (const a of pullAuras) add(a.id, a.name, () => ({ atPull: true }));
     for (const b of detail.buffs?.data?.auras ?? []) {
       add(b.guid, b.name, (row) => ({
+        icon: b.abilityIcon ?? null,
         uptime: Math.max(row.uptime, Math.min(100, round((100 * b.totalUptime) / duration))),
       }));
     }
@@ -393,7 +396,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const items = await getItems([...mine.gear, ...theirs.gear].map((g) => g.id));
     const abilities = mainAbilities(mine, theirs);
     const timing = { boss: abilities, adds: mainAdds(mine, theirs), moments: bossMoments(mine, theirs, abilities), gaps: timingGaps(mine, theirs) };
-    return { metric, you: mine, top: theirs, timing, debuffs: compareDebuffs(mine, theirs), ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
+    return { metric, you: mine, top: theirs, timing, debuffs: compareDebuffs(mine, theirs), raidBuffs: compareRaidBuffs(mine, theirs), ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
   }
 
   return { getCharacter, getEncounter, compare };

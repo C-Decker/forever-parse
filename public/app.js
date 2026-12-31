@@ -360,7 +360,7 @@ function buffCell(side, entry, category) {
     // Potions come from casts and weapon oils from gear. Everything else needs the snapshot taken at the pull.
     const known = category === 'potion' || (category === 'weapon' ? side.hasGear : side.hasPullSnapshot);
     if (!known) return el('td', { class: 'muted' }, 'Not in log');
-    return el('td', { class: 'miss' }, { raid: 'Missing', world: 'Missing', external: 'None' }[category] ?? 'Not used');
+    return el('td', { class: 'miss' }, { world: 'Missing', external: 'None' }[category] ?? 'Not used');
   }
   if (entry.uses) {
     return el('td', { class: 'has' }, `${entry.uses}×`,
@@ -368,6 +368,26 @@ function buffCell(side, entry, category) {
   }
   if (entry.uptime) return el('td', { class: 'has' }, `${entry.uptime}% uptime`);
   return el('td', { class: 'has' }, category === 'weapon' ? 'Applied' : 'Active at pull');
+}
+
+// Buffs from the raid. Ones both players had all fight only get a mention, so the differences stand out.
+function raidBuffSection({ windfury, rows, both }, top) {
+  const behind = (mine, theirs) => theirs - mine >= 10; // Orange only marks what you are missing.
+  const cell = (b, other) => el('td', { class: b.unknown ? 'muted' : behind(b.uptime, other.uptime) ? 'miss' : 'has' },
+    b.unknown ? 'Not in log' : b.uptime ? `${b.uptime}%` : b.atPull ? 'Active at pull' : 'None');
+  const fury = (side, other, who) => el('td', { class: behind(side.uptime, other.uptime) ? 'miss' : 'has' }, side.uptime ? `About ${side.uptime}%` : 'None',
+    el('small', {}, `${side.attacks} extra attack${side.attacks === 1 ? '' : 's'} for ${who}`));
+  return [
+    el('h3', {}, 'Raid buffs on you'),
+    (windfury || rows.length > 0) && el('div', { class: 'scroll' }, el('table', { class: 'compare debuffs' },
+      el('thead', {}, el('tr', {}, ['Buff', 'You', top.name].map((h) => el('th', { scope: 'col' }, h)))),
+      el('tbody', {},
+        windfury && el('tr', {}, el('th', { scope: 'row' }, icon('spell_nature_windfury.jpg'), 'Windfury Totem', el('small', {}, 'Worked out from the extra attacks it gave the raid')),
+          fury(windfury.you, windfury.top, 'you'), fury(windfury.top, windfury.top, 'them')),
+        rows.map((b) => el('tr', {}, el('th', { scope: 'row' }, icon(b.icon), b.name), cell(b.you, b.top), cell(b.top, b.top)))))),
+    both.length > 0 && el('p', { class: 'both-had' }, `You both had these all fight: ${both.join(', ')}.`),
+    !windfury && !rows.length && !both.length && el('p', { class: 'muted' }, 'None found in either log.'),
+  ];
 }
 
 // How long each raid kept its debuffs on the boss.
@@ -470,6 +490,7 @@ function renderComparison(index) {
     result.uses.length > 0 && el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Times used'),
       el('tbody', {}, result.uses.map((u) => el('tr', {}, el('th', { scope: 'row' }, u.label), useCell(u.you), useCell(u.top)))))),
     fold('Every buff and item', el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Buff or item'), el('tbody', {}, buffRows)))),
+    ...raidBuffSection(result.raidBuffs, top),
     ...debuffSection(result.debuffs, top),
     ]],
     ['Gear', gearSection(result.gear, you, top)],
