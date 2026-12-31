@@ -16,6 +16,8 @@ const isHealer = (cls, spec) => HEALER_SPECS.has(`${cls}:${spec}`);
 const round = (n, digits = 0) => Number(Number(n || 0).toFixed(digits));
 
 const CHANNELS = new Set(['Arcane Missiles', 'Blizzard', 'Mind Flay', 'Drain Life', 'Drain Mana', 'Drain Soul', 'Rain of Fire', 'Hellfire', 'Hurricane', 'Tranquility', 'Volley']);
+// Pressed to hold a boss, not for damage, so they are left out of everything.
+const TAUNTS = new Set(['Taunt', 'Growl', 'Mocking Blow', 'Challenging Shout', 'Challenging Roar', 'Distracting Shot', 'Torment', 'Suffering']);
 const PROCS = new Set(['Missile Barrage', 'Eureka!', 'Analyzing Weaknesses']);
 
 export function createService(gql, config, getItems = async () => new Map()) {
@@ -254,6 +256,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
       })),
       // Totals at the pull, so buffs, food and elixirs are already included.
       attributes: info?.intellect != null ? info : null,
+      talents: (info?.talentTree ?? []).filter((n) => n.nodeID && n.rank).map((n) => ({ id: n.nodeID, rank: n.rank })),
       uses: countUses(casts.items, actor.subType),
       received,
       timeline: casts.timeline,
@@ -297,7 +300,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
         const isItem = item?.category === 'potion';
         const t = round((e.timestamp - fight.startTime) / 1000, 1);
         // Procs are logged as casts, but nobody pressed them.
-        if (PROCS.has(abilityName)) continue;
+        if (PROCS.has(abilityName) || TAUNTS.has(abilityName)) continue;
         // A channel logs every tick as a cast. Count the whole channel once.
         if (CHANNELS.has(abilityName)) {
           const tick = channel?.name === abilityName && e.timestamp - channel.last < 1300;

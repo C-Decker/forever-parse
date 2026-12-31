@@ -1,5 +1,5 @@
 // Both players' casts on one time axis, plus the same casts as a table in 10-second steps.
-import { clock, el, fold } from './dom.js';
+import { clock, el, fold, icon } from './dom.js';
 
 const LANE = 24;
 const HEAD = 26;
@@ -19,15 +19,6 @@ function grouped(casts) {
   const counts = new Map();
   for (const c of casts) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
   return [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
-}
-
-// Spell icons come from Wowhead. A missing one just leaves the name.
-function icon(file) {
-  if (!file) return null;
-  const name = encodeURIComponent(file.replace(/\.jpg$/, '').toLowerCase());
-  const img = el('img', { src: `https://wow.zamimg.com/images/wow/icons/small/${name}.jpg`, alt: '', width: 16, height: 16 });
-  img.addEventListener('error', () => img.remove());
-  return img;
 }
 
 // Each lane holds [start, end] marks for both kills.

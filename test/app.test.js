@@ -5,9 +5,12 @@ import { createWclClient } from '../src/wcl.js';
 import { createService } from '../src/service.js';
 import { createApp } from '../src/server.js';
 import { createLimiter } from '../src/limit.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
+import { createTalentSource, parseTalents } from '../src/talents.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
 import { compareGear } from '../src/gear.js';
@@ -254,6 +257,32 @@ test('adds show when they are up, without hidden helpers', () => {
   assert.deepEqual(mainAdds({ adds }, { adds: [{ t: 1, end: 1, name: 'Wolf', casts: 9 }] }, 1), ['Wolf']);
 });
 
+test('talent names are cut out of the script and kept when a refresh fails', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  t.mock.method(console, 'warn', () => {});
+  const node = { id: 7, row: 2, col: 1, requires: [{ id: 3, qty: 5 }], name: 'Rend } and "Tear"', icon: 'x', ranks: [1, 1], descriptions: { 1: 'one', 2: 'two' } };
+  const script = `WH.setPageData("wow.talentCalcClassic.classicplus.data",${JSON.stringify({ talents: { 281: { 7: node } }, trees: { 281: { description: 'DruidFeralCombat' } } })});WH.other({"a":1});`;
+  const expected = { 7: { name: 'Rend } and "Tear"', className: 'Druid', tree: 'Feral Combat', order: 1, row: 2, col: 1, max: 2, icon: 'x', text: 'two', needs: [3] } };
+  assert.deepEqual(parseTalents(script), expected);
+  let up = true;
+  let calls = 0;
+  const get = createTalentSource({ talentUrl: 'x' }, async () => { calls++; return reply(up ? 200 : 500, script); });
+  await Promise.all([get(), get()]);
+  assert.equal(calls, 1);
+  up = false;
+  t.mock.timers.tick(25 * 60 * 60 * 1000);
+  assert.deepEqual(await get(), expected);
+  await assert.rejects(createTalentSource({ talentUrl: 'x' }, async () => reply(500, ''))(), { code: 'NO_TALENTS' });
+  assert.deepEqual((await service().compare(pair)).you.talents[1], { id: 2, rank: 3 });
+});
+
+test('the page scripts have no syntax errors', async () => {
+  for (const file of ['app', 'direct', 'dom', 'timeline']) {
+    const { status, stderr } = spawnSync(process.execPath, ['--check', fileURLToPath(new URL(`../public/${file}.js`, import.meta.url))], { encoding: 'utf8' });
+    assert.equal(status, 0, stderr);
+  }
+});
+
 test('uses are counted by type with their times', async () => {
   const gql = patched('demoYou', (rep) => {
     rep.masterData.actors[0].subType = 'Priest';
@@ -343,6 +372,14 @@ test('a two-hander is weighed against both of your weapons', () => {
   assert.equal(g.unread, 0);
   assert.equal(g.totalDiff[0].amount, 6);
   assert.deepEqual(g.biggest, [], 'a trinket with an unscored effect is not called an upgrade');
+});
+
+test('taunts are left out of casts, timeline and advice', async () => {
+  const gql = patched('demoTop', (rep) => {
+    for (let i = 0; i < 12; i++) rep.casts.data.push({ type: 'cast', timestamp: rep.casts.data[0].timestamp + i * 5000, ability: { guid: 6795, name: 'Growl' } });
+  });
+  const [plain, taunted] = await Promise.all([service().compare(pair), service(gql).compare(pair)]);
+  assert.deepEqual(taunted, plain);
 });
 
 test('a channel counts as one cast and procs count as none', async () => {

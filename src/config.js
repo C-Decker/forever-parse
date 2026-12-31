@@ -18,6 +18,7 @@ export const config = {
   clientId: process.env.WCL_CLIENT_ID || '',
   clientSecret: process.env.WCL_CLIENT_SECRET || '',
   itemUrl: 'https://nether.wowhead.com/forever/tooltip/item',
+  talentUrl: 'https://nether.wowhead.com/forever/data/talents-classic',
   cacheDir: fileURLToPath(new URL('../.cache', import.meta.url)),
   // Forever has no realms: Warcraft Logs uses the ruleset where a realm slug would go.
   rulesets: (process.env.WCL_RULESETS || 'normal,pvp,roleplay,roleplay-pvp').split(',').map((s) => s.trim()).filter(Boolean),

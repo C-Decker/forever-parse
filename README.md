@@ -42,6 +42,10 @@ The advice comes from fixed rules in `src/analyze.js`, not from an AI model. The
 - World buffs are listed if they appear in a log but never recommended, because Forever removes them in raids.
 - Buffs are recognised by spell ID, then by name. To add one the app misses, edit `src/consumables.js`.
 
+## Talents
+
+Logs hold each talent's ID and rank. Names and descriptions come from Wowhead's WoW Forever talent calculator, which the server reads once a day. Your talent trees are drawn beside one other player's at a time, laid out as in the game.
+
 ## Cast timeline
 
 The chart shows the boss's casts, both players' pauses, their cooldowns and items, and their main abilities. Boss casts come from each player's own log. Repeats within 4 seconds are drawn as one, and abilities that run for more than 40% of the fight are left out as normal attacks. Fights with many abilities show the 8 rarest. Because two kills never run on the same clock, "each boss ability" matches the first use with the first, the second with the second, and so on. Click a boss ability to step through its uses. "Adds" shows when up to three kinds of add were casting, so an add that never casts does not appear. Spell icons load from Wowhead.
