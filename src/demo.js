@@ -28,13 +28,6 @@ function character(query) {
         : { encounter: { id, name }, totalKills: 2, rankPercent: 61.4 + i * 9, medianPercent: 49.8 + i * 6, bestAmount: 512, bestSpec: 'Combat' })),
     };
   }
-  out.recentReports = { data: [{
-    code: 'demoYou1', startTime: START, zone: { id: 3002 },
-    rankings: { data: [...BOSSES[3002].slice(0, 3), [30000, 'Hyjal Summit']].map(([id, name], i) => ({
-      fightID: 4 + i, encounter: { id, name }, duration: 192_000 + i * 9000,
-      roles: { dps: { characters: [{ id: 1, name: 'Sample Rogue', class: 'Rogue', spec: 'Combat', amount: 512 + i * 21, rankPercent: 61 + i * 9 }] } },
-    })) },
-  }] };
   return out;
 }
 

@@ -2,7 +2,7 @@
 
 Compare your World of Warcraft: Forever raid parses with top parses from [Warcraft Logs](https://forever.warcraftlogs.com).
 
-Enter a character name to see their latest parses, then pick a boss. The app reads your log and a top parse of the same class and spec, explains the biggest differences, and compares buffs, consumables, gear and the timing of every cast.
+Enter a character name, then pick a boss. The app reads your log and a top parse of the same class and spec, explains the biggest differences, and compares buffs, consumables, gear and the timing of every cast.
 
 ## Run it
 

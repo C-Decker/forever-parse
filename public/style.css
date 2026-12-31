@@ -24,7 +24,6 @@ input, select { width: 100%; font: inherit; color: var(--text); background: var(
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--text); min-height: 44px; padding: 8px 14px; }
 form button { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
 button:disabled { cursor: default; opacity: .55; }
-button.link { background: none; border: 0; color: var(--accent); text-decoration: underline; padding: 0 4px; min-height: 32px; }
 
 /* Home screen: only the search, in the middle. */
 .home main { max-width: 440px; padding-top: 26vh; }
@@ -110,5 +109,4 @@ rect.top { fill: var(--top); }
 @media (max-width: 560px) {
   input, select { font-size: 16px; }
   .home main { padding-top: 14vh; }
-  .recent :is(th, td):is(:nth-child(3), :nth-child(5)) { display: none; }
 }

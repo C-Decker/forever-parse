@@ -67,20 +67,11 @@ function search(metric) {
   });
 }
 
-function renderCharacter({ character, metric, latest, zones }) {
+function renderCharacter({ character, metric, zones }) {
   const unit = metric.toUpperCase();
   const toggle = ['dps', 'hps'].map((m) => el('button', {
     type: 'button', 'aria-pressed': String(m === metric), onclick: () => m !== metric && search(m),
   }, m === 'dps' ? 'Damage' : 'Healing'));
-
-  const recent = el('div', { class: 'scroll' }, el('table', { class: 'recent' },
-    el('thead', {}, el('tr', {}, ['Boss', 'Date', 'Spec', 'Amount', 'Time', 'Parse', ''].map((h) => el('th', {}, h)))),
-    el('tbody', {}, (latest ?? []).map((p) => el('tr', {},
-      el('th', { scope: 'row' }, p.encounter), el('td', {}, day(p.date)), el('td', {}, p.spec),
-      el('td', {}, number(p.amount)), el('td', {}, clock(p.duration)), el('td', {}, percent(p.percent)),
-      el('td', {}, el('button', { type: 'button', class: 'link', onclick: () => openEncounter(p.encounterId, p), 'aria-label': `Compare ${p.encounter}, ${day(p.date)}` }, 'Compare')),
-    ))),
-  ));
 
   $('#character').replaceChildren(
     el('div', { class: 'title' },
@@ -89,8 +80,6 @@ function renderCharacter({ character, metric, latest, zones }) {
         el('p', { class: 'muted' }, [character.class, character.region.toUpperCase(), character.ruleset].filter(Boolean).join(' · '), ' · ',
           el('a', { href: character.url, target: '_blank', rel: 'noopener' }, 'Warcraft Logs page'))),
       el('div', { class: 'toggle', role: 'group', 'aria-label': 'Ranking type' }, toggle)),
-    el('h3', {}, 'Latest parses'),
-    latest?.length ? recent : el('p', { class: 'muted' }, latest ? 'No ranked raid kills in the last three logs.' : 'The recent list could not be loaded. You can still pick a boss below.'),
     el('h3', {}, 'Pick a fight to compare'),
     ...zones.filter((z) => z.bosses.length).map((zone) => el('div', { class: 'zone' },
       el('h4', {}, zone.name),

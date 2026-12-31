@@ -147,7 +147,6 @@ test('character lookup finds the ruleset that matches', async () => {
   const result = await service(gql).getCharacter({ name: 'Sample Rogue', region: 'us' });
   assert.equal(vars.s1, 'pvp');
   assert.equal(result.metric, 'dps');
-  assert.equal(result.latest.length, 3, 'whole-raid clears are left out');
   await assert.rejects(service(async () => ({ characterData: { c0: null } })).getCharacter({ name: 'x', region: 'us' }), { code: 'CHARACTER_NOT_FOUND' });
 });
 
@@ -218,35 +217,12 @@ test("buffs cast by other players are not blamed on uptime", async () => {
   assert.ok(!JSON.stringify((await service(gql).compare(pair)).tips).includes('Renew'));
 });
 
-test('latest parses use the healing metric for healers', async () => {
-  const asked = [];
+test('healers get healing rankings', async () => {
   const gql = async (q, v) => {
-    if (q.startsWith('query Recent')) asked.push(v.metric);
     if (q.startsWith('query Classes')) return { gameData: { classes: [{ id: 8, name: 'Priest', slug: 'Priest' }] } };
     return JSON.parse(JSON.stringify(await demoGql(q, v)).replaceAll('Combat', 'Holy'));
   };
   assert.equal((await service(gql).getCharacter({ name: 'x', region: 'us' })).metric, 'hps');
-  assert.deepEqual(asked, ['hps']);
-});
-
-test('the same kill logged by two raiders is listed once', async () => {
-  const load = async (copy) => (await service(async (q, v) => {
-    const data = JSON.parse(JSON.stringify(await demoGql(q, v)));
-    const reports = data.characterData?.character?.recentReports?.data;
-    if (copy && reports) {
-      const again = JSON.parse(JSON.stringify(reports[0]));
-      again.code = 'second';
-      for (const f of again.rankings.data) {
-        f.duration += 9;
-        for (const c of Object.values(f.roles).flatMap((r) => r.characters)) c.amount *= 0.8;
-      }
-      reports.push(again);
-    }
-    return data;
-  }).getCharacter({ name: 'x', region: 'us' })).latest;
-  const once = await load(false);
-  assert.ok(once.length);
-  assert.deepEqual((await load(true)).map((p) => p.amount), once.map((p) => p.amount), 'the fuller log is kept');
 });
 
 test('uses are counted by type with their times', async () => {

@@ -66,37 +66,6 @@ export function createService(gql, config, getItems = async () => new Map()) {
     return found;
   }
 
-  async function latestParses(character, metric, bossIds) {
-    const data = await gql(
-      `query Recent($id: Int!, $metric: ReportRankingMetricType) { characterData { character(id: $id) { recentReports(limit: 3) { data {
-        code title startTime zone { id } rankings(playerMetric: $metric) } } } } }`, { id: character.id, metric });
-    const target = squash(character.name);
-    const parses = [];
-    for (const report of data.characterData?.character?.recentReports?.data ?? []) {
-      if (!report || !config.zones.some((z) => z.id === report.zone?.id)) continue;
-      for (const fight of report.rankings?.data ?? []) {
-        if (!bossIds.has(fight.encounter?.id)) continue; // Skips whole-raid clears.
-        const everyone = Object.values(fight.roles ?? {}).flatMap((r) => r?.characters ?? []);
-        const me = everyone.find((c) => c.id === character.id) ?? everyone.find((c) => squash(c.name) === target);
-        if (!me) continue;
-        parses.push({
-          code: report.code, fightId: fight.fightID, date: report.startTime,
-          encounterId: fight.encounter.id, encounter: fight.encounter.name,
-          spec: me.spec, amount: me.amount, percent: me.rankPercent ?? null, duration: fight.duration,
-        });
-      }
-    }
-    // Several raiders can log the same night, so drop repeats of the same kill.
-    // Their clocks differ by a few milliseconds, and a logger who stood too far away misses damage,
-    // so match on the length of the kill and keep the most complete log.
-    const repeat = (a, b) => a.encounterId === b.encounterId && Math.abs(a.duration - b.duration) < 500;
-    return parses
-      .sort((a, b) => b.amount - a.amount)
-      .filter((p, i, all) => all.findIndex((q) => repeat(p, q)) === i)
-      .sort((a, b) => b.date - a.date || b.fightId - a.fightId)
-      .slice(0, 12);
-  }
-
   async function getCharacter(params) {
     const found = await findCharacter(params);
     const rankings = async (metric) => {
@@ -114,17 +83,13 @@ export function createService(gql, config, getItems = async () => new Map()) {
       metric = specs.length && healing > specs.length / 2 ? 'hps' : 'dps';
       if (zones.some((z) => z.bosses.length && z.metric && z.metric !== metric)) zones = await rankings(metric);
     }
-    const latest = await latestParses(found, metric, new Set(zones.flatMap((z) => z.bosses.map((b) => b.id)))).catch((err) => {
-      if (err.status === 429) throw err;
-      return null; // The boss list still works without the recent list.
-    });
     return {
       character: {
         id: found.id, name: found.name, class: cls?.name ?? null,
         region: found.server?.region?.slug ?? params.region, ruleset: found.server?.name ?? params.ruleset,
         url: `${config.baseUrl}/character/id/${found.id}`,
       },
-      metric, latest, zones,
+      metric, zones,
     };
   }
 
