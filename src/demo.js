@@ -34,7 +34,6 @@ function character(query) {
 const aura = (ability, name) => ({ ability, name });
 const SIDES = {
   you: {
-    talents: [[1, 5], [2, 3], [3, 1], [4, 2]],
     name: 'Sample Rogue', duration: 192_000, every: 3100, pauses: [60_000, 120_000], ilvl: 60, enchanted: false, oil: 0,
     spells: [['Sinister Strike', 38_000, 0.62], ['Eviscerate', 17_500, 0.18], ['Slice and Dice', 0, 0.2]],
     debuffs: [['Sunder Armor', 0.71], ['Faerie Fire', 0.9], ['Demoralizing Shout', 0.4], ['Corruption', 0.8]],
@@ -43,7 +42,6 @@ const SIDES = {
     potions: [[17531, 'Restore Mana', 70_000]], stats: { strength: 140, agility: 390, stamina: 300, intellect: 60, spirit: 80, armor: 2900, critSpell: 90 },
   },
   top: {
-    talents: [[1, 5], [2, 5], [3, 1], [5, 1]],
     name: 'Paragon Example', duration: 171_000, every: 2250, pauses: [], ilvl: 64, enchanted: true, oil: 2506,
     spells: [['Sinister Strike', 47_000, 0.6], ['Eviscerate', 27_500, 0.2], ['Slice and Dice', 0, 0.14], ['Adrenaline Rush', 0, 0.02], ['Blade Flurry', 0, 0.04]],
     debuffs: [['Curse of the Elements', 0.98], ['Sunder Armor', 0.97], ['Faerie Fire', 0.92], ['Demoralizing Shout', 0.7]],
@@ -107,7 +105,7 @@ function report(code, vars) {
       { guid: 6774, name: 'Slice and Dice', totalUptime: s.duration * s.sliceUptime },
     ] } },
     deaths: { data: { entries: [] } },
-    info: { data: [{ type: 'combatantinfo', sourceID: 7, auras: s.auras, gear, talentTree: s.talents.map(([nodeID, rank]) => ({ nodeID, rank })), ...s.stats }] },
+    info: { data: [{ type: 'combatantinfo', sourceID: 7, auras: s.auras, gear, ...s.stats }] },
     received: { data: (s.external ?? []).map((x) => ({ type: 'applybuff', timestamp: start + x.at, sourceID: 9, targetID: 7, ability: { guid: x.guid, name: x.name } })) },
     casts: { data: events },
     boss: { data: bossCasts(start, s) },
@@ -143,17 +141,4 @@ export async function demoItems(ids) {
     const better = id >= 300;
     return [id, { effect: false, stats: { agility: 10 + slot + (better ? 4 : 0), stamina: 12 + (better ? 6 : 0), strength: better ? 7 : 0, crit: better && slot === 0 ? 1 : 0 } }];
   }));
-}
-
-export async function demoTalents() {
-  const talent = (name, order, row, col, max, text, needs = []) => (
-    { name, className: 'Rogue', tree: ['Assassination', 'Combat', 'Subtlety'][order], order, row, col, max, icon: null, text, needs });
-  return {
-    1: talent('Sample Strikes', 1, 0, 1, 5, 'Increases sample damage by 5%.'),
-    2: talent('Sample Precision', 1, 0, 2, 5, 'Increases sample hit by 5%.'),
-    3: talent('Sample Flurry', 1, 1, 1, 1, 'Attacks faster for 15 sec.', [1]),
-    4: talent('Sample Sprint', 2, 0, 0, 2, 'Runs faster.'),
-    5: talent('Sample Rush', 1, 2, 2, 1, 'Restores sample energy.', [3]),
-    6: talent('Sample Poison', 0, 0, 1, 3, 'Poisons a sample.'),
-  };
 }

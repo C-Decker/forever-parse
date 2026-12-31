@@ -42,10 +42,6 @@ The advice comes from fixed rules in `src/analyze.js`, not from an AI model. The
 - World buffs are listed if they appear in a log but never recommended, because Forever removes them in raids.
 - Buffs are recognised by spell ID, then by name. To add one the app misses, edit `src/consumables.js`.
 
-## Talents
-
-Logs hold each talent's ID and rank. Names and descriptions come from Wowhead's WoW Forever talent calculator, which the server reads once a day. Your talent trees are drawn beside one other player's at a time, laid out as in the game.
-
 ## Debuffs on the boss
 
 Uptime of the debuffs that help the whole raid, yours against theirs. Only bosses count, not adds. In fights with several bosses, the boss that had the debuff longest is used. The list is in `src/debuffs.js`.

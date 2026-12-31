@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
-import { createTalentSource, parseTalents } from '../src/talents.js';
 import { bossIds, readDebuffs } from '../src/debuffs.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
@@ -256,25 +255,6 @@ test('adds show when they are up, without hidden helpers', () => {
   const adds = readAdds([...guard, e(5, 1), e(20, 2), e(24, 2), e(25, 3), e(26, 2, '[DNT] Hidden'), e(60, 2)], npcs, fight);
   assert.deepEqual(adds, [{ t: 20, end: 24, name: 'Fungus', casts: 2 }, { t: 60, end: 60, name: 'Fungus', casts: 1 }]);
   assert.deepEqual(mainAdds({ adds }, { adds: [{ t: 1, end: 1, name: 'Wolf', casts: 9 }] }, 1), ['Wolf']);
-});
-
-test('talent names are cut out of the script and kept when a refresh fails', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
-  t.mock.method(console, 'warn', () => {});
-  const node = { id: 7, row: 2, col: 1, requires: [{ id: 3, qty: 5 }], name: 'Rend } and "Tear"', icon: 'x', ranks: [1, 1], descriptions: { 1: 'one', 2: 'two' } };
-  const script = `WH.setPageData("wow.talentCalcClassic.classicplus.data",${JSON.stringify({ talents: { 281: { 7: node } }, trees: { 281: { description: 'DruidFeralCombat' } } })});WH.other({"a":1});`;
-  const expected = { 7: { name: 'Rend } and "Tear"', className: 'Druid', tree: 'Feral Combat', order: 1, row: 2, col: 1, max: 2, icon: 'x', text: 'two', needs: [3] } };
-  assert.deepEqual(parseTalents(script), expected);
-  let up = true;
-  let calls = 0;
-  const get = createTalentSource({ talentUrl: 'x' }, async () => { calls++; return reply(up ? 200 : 500, script); });
-  await Promise.all([get(), get()]);
-  assert.equal(calls, 1);
-  up = false;
-  t.mock.timers.tick(25 * 60 * 60 * 1000);
-  assert.deepEqual(await get(), expected);
-  await assert.rejects(createTalentSource({ talentUrl: 'x' }, async () => reply(500, ''))(), { code: 'NO_TALENTS' });
-  assert.deepEqual((await service().compare(pair)).you.talents[1], { id: 2, rank: 3 });
 });
 
 test('the page scripts have no syntax errors', async () => {

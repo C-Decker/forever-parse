@@ -6,7 +6,6 @@ import { AppError, createWclClient } from './wcl.js';
 import { createLimiter } from './limit.js';
 import { createItemSource } from './items.js';
 import { itemFiles } from './item-files.js';
-import { createTalentSource } from './talents.js';
 import { createService } from './service.js';
 
 const FILES = {
@@ -53,7 +52,7 @@ function readers(params) {
   return { text, int, oneOf, log };
 }
 
-export function createApp(service, { demo = false, clientIpHeader = '', requestsPerHour = Infinity, getToken = null, getTalents = async () => ({}) } = {}) {
+export function createApp(service, { demo = false, clientIpHeader = '', requestsPerHour = Infinity, getToken = null } = {}) {
   const allow = createLimiter(requestsPerHour);
   // If the proxy header is configured but missing, there is no way to tell visitors apart, so nobody is limited.
   const visitor = (req) => (clientIpHeader ? req.headers[clientIpHeader] : req.socket.remoteAddress);
@@ -63,7 +62,6 @@ export function createApp(service, { demo = false, clientIpHeader = '', requests
       demo, regions: config.regions, rulesets: config.rulesets,
       ...(getToken ? { direct: { baseUrl: config.baseUrl, itemUrl: config.itemUrl, zones: config.zones, rulesets: config.rulesets } } : {}),
     }),
-    '/api/talents': getTalents,
     ...(getToken ? { '/api/token': getToken } : {}),
     '/api/character': (r) => service.getCharacter({
       name: r.text('name'), region: r.oneOf('region', config.regions),
@@ -91,7 +89,7 @@ export function createApp(service, { demo = false, clientIpHeader = '', requests
       }
       if (Object.hasOwn(routes, url.pathname)) {
         const who = visitor(req);
-        if (!['/api/config', '/api/talents'].includes(url.pathname) && who && !allow(who)) {
+        if (url.pathname !== '/api/config' && who && !allow(who)) {
           throw new AppError(429, 'TOO_MANY_REQUESTS', 'You have made a lot of lookups. Try again in an hour, so there is room for everyone.');
         }
         return json(200, await routes[url.pathname](readers(url.searchParams), url.searchParams));
@@ -110,7 +108,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sample = demo && await import('./demo.js');
   const gql = demo ? sample.demoGql : createWclClient(config);
   const items = demo ? sample.demoItems : createItemSource(config, fetch, itemFiles(config.cacheDir));
-  createApp(createService(gql, config, items), { ...config, demo, getTalents: demo ? sample.demoTalents : createTalentSource(config), getToken: demo ? null : gql.token }).listen(config.port, () => {
+  createApp(createService(gql, config, items), { ...config, demo, getToken: demo ? null : gql.token }).listen(config.port, () => {
     console.log(`WoW Forever Parse${demo ? ' (sample data)' : ''}: http://localhost:${config.port}`);
     if (!demo && !(config.clientId && config.clientSecret)) console.warn('No Warcraft Logs API key set. See the README.');
   });
