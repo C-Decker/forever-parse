@@ -97,7 +97,7 @@ td small.more { color: var(--accent); }
 .lane-names button { width: 100%; height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.lane-names button, .jump):hover { color: var(--accent); }
 .readout { scroll-margin-top: 70px; align-content: start; min-height: 52px; }
-.lane-names img { vertical-align: -3px; margin-right: 6px; }
+:is(.lane-names, .debuffs) img { vertical-align: -3px; margin-right: 6px; }
 .lane-names div { height: 24px; line-height: 24px; font-size: .8125rem; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lanes { overflow-x: auto; }
 .lanes svg { display: block; }

@@ -46,6 +46,10 @@ The advice comes from fixed rules in `src/analyze.js`, not from an AI model. The
 
 Logs hold each talent's ID and rank. Names and descriptions come from Wowhead's WoW Forever talent calculator, which the server reads once a day. Your talent trees are drawn beside one other player's at a time, laid out as in the game.
 
+## Debuffs on the boss
+
+Uptime of the debuffs that help the whole raid, yours against theirs. Only bosses count, not adds. In fights with several bosses, the boss that had the debuff longest is used. The list is in `src/debuffs.js`.
+
 ## Cast timeline
 
 The chart shows the boss's casts, both players' pauses, their cooldowns and items, and their main abilities. Boss casts come from each player's own log. Repeats within 4 seconds are drawn as one, and abilities that run for more than 40% of the fight are left out as normal attacks. Fights with many abilities show the 8 rarest. Because two kills never run on the same clock, "each boss ability" matches the first use with the first, the second with the second, and so on. Click a boss ability to step through its uses. "Adds" shows when up to three kinds of add were casting, so an add that never casts does not appear. Spell icons load from Wowhead.

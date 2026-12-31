@@ -4,6 +4,7 @@ import { classify, countUses, EXTERNAL_BUFFS, tempEnchantName } from './consumab
 import { weightsFor } from './weights.js';
 import { analyze } from './analyze.js';
 import { bossMoments, mainAbilities, mainAdds, readAdds, readBossCasts, timingGaps } from './boss.js';
+import { bossIds, compareDebuffs, readDebuffs } from './debuffs.js';
 
 const HEALER_SPECS = new Set(['Priest:Holy', 'Priest:Discipline', 'Paladin:Holy', 'Druid:Restoration', 'Shaman:Restoration']);
 const PREPULL_MS = 30_000;
@@ -153,7 +154,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
   async function loadPerformance({ code, fightId, name }, metric) {
     const head = await gql(
       `query Fight($code: String!, $fights: [Int]) { reportData { report(code: $code) {
-        fights(fightIDs: $fights) { id name encounterID startTime endTime kill friendlyPlayers }
+        fights(fightIDs: $fights) { id name encounterID startTime endTime kill friendlyPlayers enemyNPCs { id } }
         masterData { actors(type: "Player") { id name server subType } npcs: actors(type: "NPC") { id name subType } }
         playerDetails(fightIDs: $fights, includeCombatantInfo: true) } } }`, { code, fights: [fightId] });
     const report = head.reportData?.report;
@@ -169,6 +170,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     if (!actor) throw new AppError(404, 'LOG_UNAVAILABLE', `${name} could not be found in that log.`);
 
     const args = 'fightIDs: $fights, sourceID: $source';
+    const bosses = bossIds(report.masterData?.npcs ?? [], fight);
     // For buff events the API's sourceID means the player holding the buff, not the one who cast it.
     const query = `query Performance($code: String!, $fights: [Int], $source: Int!, $start: Float!, $end: Float!, $external: String!) { reportData { report(code: $code) {
       output: table(dataType: ${metric === 'hps' ? 'Healing' : 'DamageDone'}, ${args})
@@ -178,6 +180,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
       received: events(dataType: Buffs, ${args}, filterExpression: $external, useAbilityIDs: false, limit: 2000) { data }
       casts: events(dataType: Casts, sourceID: $source, startTime: $start, endTime: $end, limit: 10000, useAbilityIDs: false) { data }
       boss: events(dataType: Casts, hostilityType: Enemies, fightIDs: $fights, limit: 5000, useAbilityIDs: false) { data }
+      ${bosses.map((id) => `debuffs${id}: table(dataType: Debuffs, hostilityType: Enemies, fightIDs: $fights, sourceID: ${Number(id)})`).join('\n      ')}
     } } }`;
     const detail = (await gql(query, {
       code, fights: [fightId], source: actor.id, start: Math.max(0, fight.startTime - PREPULL_MS), end: fight.endTime,
@@ -188,7 +191,8 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const details = Object.values(report.playerDetails?.data?.playerDetails ?? {}).flat().find((p) => p?.id === actor.id);
     const names = new Map((report.masterData?.actors ?? []).map((a) => [a.id, a.name]));
     const enemies = [detail.boss?.data ?? [], report.masterData?.npcs ?? [], fight];
-    return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(...enemies), adds: readAdds(...enemies) };
+    return { ...summarize({ code, fight, actor, details, detail, name, names }), boss: readBossCasts(...enemies), adds: readAdds(...enemies),
+      bosses: bosses.length, debuffs: readDebuffs(bosses.map((id) => detail[`debuffs${id}`]), fight) };
   }
 
   function summarize({ code, fight, actor, details, detail, name, names }) {
@@ -354,7 +358,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
     const items = await getItems([...mine.gear, ...theirs.gear].map((g) => g.id));
     const abilities = mainAbilities(mine, theirs);
     const timing = { boss: abilities, adds: mainAdds(mine, theirs), moments: bossMoments(mine, theirs, abilities), gaps: timingGaps(mine, theirs) };
-    return { metric, you: mine, top: theirs, timing, ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
+    return { metric, you: mine, top: theirs, timing, debuffs: compareDebuffs(mine, theirs), ...analyze(mine, theirs, metric, { items, weights: weightsFor(mine.class, mine.spec) }) };
   }
 
   return { getCharacter, getEncounter, compare };

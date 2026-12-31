@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
 import { createTalentSource, parseTalents } from '../src/talents.js';
+import { bossIds, readDebuffs } from '../src/debuffs.js';
 import { itemFiles } from '../src/item-files.js';
 import { weightsFor } from '../src/weights.js';
 import { compareGear } from '../src/gear.js';
@@ -281,6 +282,20 @@ test('the page scripts have no syntax errors', async () => {
     const { status, stderr } = spawnSync(process.execPath, ['--check', fileURLToPath(new URL(`../public/${file}.js`, import.meta.url))], { encoding: 'utf8' });
     assert.equal(status, 0, stderr);
   }
+});
+
+test('debuffs count bosses only, merge overlaps and leave out personal ones', async () => {
+  const fight = { startTime: 1000, endTime: 11_000, enemyNPCs: [{ id: 1 }, { id: 2 }, { id: 3 }] };
+  const npcs = [{ id: 1, subType: 'Boss' }, { id: 2, subType: 'NPC' }, { id: 3, subType: 'Boss' }, { id: 4, subType: 'Boss' }];
+  assert.deepEqual(bossIds(npcs, fight), [1, 3], 'no adds, and no bosses from other fights');
+  const table = (...auras) => ({ data: { auras: auras.map(([name, ...bands]) => ({ name, bands: bands.map(([startTime, endTime]) => ({ startTime, endTime })) })) } });
+  const debuffs = readDebuffs([
+    table(['Faerie Fire', [1000, 5000]], ['Faerie Fire (Feral)', [3000, 6000], [8000, 9000]], ['Shadow Weaving', [1000, 11_000]]),
+    table(['Faerie Fire', [1000, 2000]]), null], fight);
+  assert.deepEqual(debuffs, [{ name: 'Faerie Fire', icon: null, uptime: 60 }]);
+  const { debuffs: groups } = await service().compare(pair);
+  assert.deepEqual(groups.map((g) => g.rows.map((r) => [r.name, r.you, r.top])),
+    [[['Curse of the Elements', 0, 98], ['Sunder Armor', 71, 97], ['Faerie Fire', 90, 92]], [['Demoralizing Shout', 40, 70]]]);
 });
 
 test('uses are counted by type with their times', async () => {

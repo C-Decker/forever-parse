@@ -347,6 +347,26 @@ function buffCell(side, entry, category) {
   return el('td', { class: 'has' }, category === 'weapon' ? 'Applied' : 'Active at pull');
 }
 
+// How long each raid kept its debuffs on the boss.
+function debuffSection(groups, top) {
+  if (!groups.length) return [el('h3', {}, 'Debuffs on the boss'), el('p', { class: 'muted' }, 'None found in either log.')];
+  const cell = (n, other) => el('td', { class: other - n >= 10 ? 'miss' : 'has' }, n ? `${n}%` : 'None');
+  const table = (list) => el('div', { class: 'scroll' }, el('table', { class: 'compare debuffs' },
+    el('thead', {}, el('tr', {}, ['Debuff', 'Your raid', `${top.name}'s raid`].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', {}, list.flatMap((g) => [
+      el('tr', { class: 'group' }, el('th', { colspan: 3, scope: 'colgroup' }, g.label)),
+      ...g.rows.map((d) => el('tr', {}, el('th', { scope: 'row' }, icon(d.icon), d.name, el('small', {}, d.effect)), cell(d.you, d.top), cell(d.top, 0))),
+    ]))));
+  const main = groups.filter((g) => g.id === 'damage');
+  const rest = groups.filter((g) => g.id !== 'damage');
+  return [
+    el('h3', {}, 'Debuffs on the boss'),
+    el('p', { class: 'muted' }, `How much of the fight each raid had them up. Adds are not counted.${top.bosses > 1 ? ' This fight has several bosses, so this is the one that had it longest.' : ''}`),
+    main.length > 0 && table(main),
+    rest.length > 0 && fold('Debuffs for mana, healing and weaker boss hits', table(rest)),
+  ];
+}
+
 // Jumps to the parts of the comparison, and marks the one being read.
 function partMenu(parts) {
   const go = (node) => node.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -427,6 +447,7 @@ function renderComparison(index) {
     result.uses.length > 0 && el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Times used'),
       el('tbody', {}, result.uses.map((u) => el('tr', {}, el('th', { scope: 'row' }, u.label), useCell(u.you), useCell(u.top)))))),
     fold('Every buff and item', el('div', { class: 'scroll' }, el('table', { class: 'compare' }, heads('Buff or item'), el('tbody', {}, buffRows)))),
+    ...debuffSection(result.debuffs, top),
     ]],
     ['Gear', gearSection(result.gear, you, top)],
   ].map(([name, content]) => ({ name, node: el('div', { class: 'part' }, content) }));
