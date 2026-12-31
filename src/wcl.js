@@ -14,6 +14,7 @@ const CACHE_MS = 10 * MINUTE;
 const KEEP = { Classes: 24 * 60 * MINUTE, Fight: 24 * 60 * MINUTE, Performance: 24 * 60 * MINUTE, Top: 6 * 60 * MINUTE };
 const CACHE_CHARS = 40_000_000; // Of JSON text. The free server has 512 MB, and parsed answers take several times their text.
 const MAX_RETRIES = 3;
+const AT_ONCE = 2; // Warcraft Logs refuses bursts, even from keys with points to spare.
 
 const limitReached = () => new AppError(429, 'RATE_LIMITED',
   'This app has used up its hourly Warcraft Logs allowance. Try again within the hour.');
@@ -23,6 +24,29 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
   let pendingToken = null;
   const cache = new Map();
   let stored = 0;
+
+  let active = 0;
+  const waiting = [];
+  let blockedUntil = 0;
+
+  async function queued(work) {
+    if (active >= AT_ONCE) await new Promise((resolve) => { waiting.push(resolve); });
+    else active++;
+    try {
+      return await work();
+    } finally {
+      // Hand the place straight to the next in line, so nobody can slip in between.
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  }
+
+  const refused = () => {
+    const minutes = Math.ceil((blockedUntil - Date.now()) / MINUTE);
+    return new AppError(429, 'RATE_LIMITED', `Warcraft Logs is limiting requests right now. ${minutes > 0
+      ? `Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` : 'Try again in a few minutes.'}`);
+  };
 
   async function send(url, options) {
     try {
@@ -61,6 +85,8 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
   }
 
   async function run(query, variables, tries = 0) {
+    // Asking again while blocked can make the block last longer.
+    if (blockedUntil > Date.now()) throw refused();
     const bearer = await getToken();
     const res = await send(`${config.baseUrl}/api/v2/client`, {
       method: 'POST',
@@ -88,9 +114,8 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
       // The headers and text tell an hourly limit from one on the server's address.
       const headers = [...res.headers].filter(([k]) => /^(retry-after|server|cf-.*|.*ratelimit.*)$/.test(k)).map(([k, v]) => `${k}: ${v}`);
       console.warn(`Warcraft Logs refused a request (429). ${headers.join('; ')} | ${(await res.text()).replace(/\s+/g, ' ').slice(0, 300)}`);
-      const minutes = Math.ceil(asked / 60);
-      throw new AppError(429, 'RATE_LIMITED', `Warcraft Logs is limiting requests right now. ${asked > 0
-        ? `It says to try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` : 'Try again in a few minutes.'}`);
+      if (asked > 0) blockedUntil = Date.now() + asked * 1000;
+      throw refused();
     }
     // The API answers 404 to callers it does not accept, including keys created or opted in minutes ago.
     if (res.status === 404) {
@@ -127,7 +152,7 @@ export function createWclClient(config, fetchImpl = fetch, maxChars = CACHE_CHAR
     }
     const entry = { size: 0, expires: Date.now() + (KEEP[/^query (\w+)/.exec(query)?.[1]] ?? CACHE_MS) };
     const current = () => cache.get(key) === entry;
-    entry.promise = run(query, variables).then(({ data, partial, size }) => {
+    entry.promise = queued(() => run(query, variables)).then(({ data, partial, size }) => {
       if (!current()) return data;
       if (partial) {
         drop(key);

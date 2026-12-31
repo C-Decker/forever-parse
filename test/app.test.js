@@ -48,11 +48,32 @@ test('client explains the opt-in, limit and missing-key failures', async () => {
   };
   assert.equal((await busy(3)('q')).ok, 1, 'a short burst limit is retried');
   await assert.rejects(busy(4)('q'), { code: 'RATE_LIMITED' });
-  await assert.rejects(busy(1, '1500')('q'), { message: /try again in 25 minutes/ });
+  await assert.rejects(busy(1, '1500')('q'), { message: /Try again in 25 minutes/ });
   await assert.rejects(failing(() => reply(200, {
     data: { characterData: { character: { name: 'A', encounterRankings: null } } }, errors: [{ message: 'no database points remaining' }],
   }))('q'), { code: 'RATE_LIMITED' });
   await assert.rejects(createWclClient({ ...config, clientId: '' })('q'), { code: 'NOT_CONFIGURED' });
+});
+
+test('client sends two requests at a time, and stops asking while blocked', async () => {
+  let [now, most, sent] = [0, 0, 0];
+  const gql = createWclClient(key, async (url) => {
+    if (isToken(url)) return reply(200, { access_token: 't', expires_in: 3600 });
+    most = Math.max(most, ++now);
+    await new Promise((resolve) => { setTimeout(resolve, 2); });
+    now--;
+    return reply(200, { data: { ok: 1 } });
+  });
+  await Promise.all([1, 2, 3, 4, 5, 6].map((n) => gql('q', { n })));
+  assert.equal(most, 2);
+
+  const blocked = createWclClient(key, async (url) => {
+    if (isToken(url)) return reply(200, { access_token: 't', expires_in: 3600 });
+    sent++;
+    return new Response('', { status: 429, headers: { 'retry-after': '1500' } });
+  });
+  for (const n of [1, 2, 3]) await assert.rejects(blocked('q', { n }), { code: 'RATE_LIMITED' });
+  assert.equal(sent, 1);
 });
 
 test('client remembers finished fights for longer, and forgets the oldest when full', async (t) => {
