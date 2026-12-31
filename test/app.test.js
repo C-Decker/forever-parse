@@ -1,0 +1,365 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { config } from '../src/config.js';
+import { createWclClient } from '../src/wcl.js';
+import { createService } from '../src/service.js';
+import { createApp } from '../src/server.js';
+import { createLimiter } from '../src/limit.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { createItemSource, parseEnchant, parseTooltip } from '../src/items.js';
+import { weightsFor } from '../src/weights.js';
+import { compareGear } from '../src/gear.js';
+import { classify } from '../src/consumables.js';
+import { demoGql, demoItems } from '../src/demo.js';
+
+const key = { ...config, clientId: 'id', clientSecret: 'secret' };
+const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+const isToken = (url) => String(url).endsWith('/oauth/token');
+const service = (gql = demoGql) => createService(gql, config, demoItems);
+const pair = { you: { code: 'demoYou1x900001', fightId: 4, name: 'Sample Rogue' }, top: { code: 'demoTop0x900001', fightId: 3, name: 'Paragon Example' }, metric: 'dps' };
+
+// Rewrites the report of one side before the service sees it.
+const patched = (prefix, change) => async (query, vars) => {
+  const data = await demoGql(query, vars);
+  if (vars?.code?.startsWith(prefix)) change(data.reportData.report);
+  return data;
+};
+
+test('client signs in once, reuses the token and caches answers', async () => {
+  const calls = [];
+  const gql = createWclClient(key, async (url) => {
+    calls.push(String(url));
+    return isToken(url) ? reply(200, { access_token: 't', expires_in: 3600 }) : reply(200, { data: { ok: 1 } });
+  });
+  await Promise.all([gql('a'), gql('b')]);
+  await gql('a');
+  assert.equal(calls.filter(isToken).length, 1);
+  assert.equal(calls.length, 3);
+});
+
+test('client explains the opt-in, limit and missing-key failures', async () => {
+  const failing = (res) => createWclClient(key, async (url) => (isToken(url) ? reply(200, { access_token: 't', expires_in: 3600 }) : res()));
+  await assert.rejects(failing(() => reply(401, 'the API key must be opted into the new API rate limits'))('q'), { code: 'OPT_IN_REQUIRED' });
+  await assert.rejects(failing(() => reply(404, { message: '' }))('q'), { code: 'API_REFUSED' });
+  const busy = (times) => {
+    let left = times;
+    return failing(() => (left-- > 0 ? new Response('', { status: 429, headers: { 'retry-after': '0' } }) : reply(200, { data: { ok: 1 } })));
+  };
+  assert.equal((await busy(1)('q')).ok, 1, 'a short burst limit is retried');
+  await assert.rejects(busy(2)('q'), { code: 'RATE_LIMITED' });
+  await assert.rejects(failing(() => reply(200, {
+    data: { characterData: { character: { name: 'A', encounterRankings: null } } }, errors: [{ message: 'no database points remaining' }],
+  }))('q'), { code: 'RATE_LIMITED' });
+  await assert.rejects(createWclClient({ ...config, clientId: '' })('q'), { code: 'NOT_CONFIGURED' });
+});
+
+test('client keeps usable data when one lookup fails', async () => {
+  const gql = createWclClient(key, async (url) => (isToken(url)
+    ? reply(200, { access_token: 't', expires_in: 3600 })
+    : reply(200, { data: { characterData: { c0: null, c1: { id: 5 } } }, errors: [{ message: 'no such server' }] })));
+  assert.equal((await gql('q')).characterData.c1.id, 5);
+});
+
+test('buffs are recognised by id, by name, or left alone', () => {
+  assert.deepEqual(classify(17628, 'Supreme Power'), { category: 'flask', name: 'Flask of Supreme Power' });
+  assert.equal(classify(999999, 'Flask of Natural Aggression').category, 'flask');
+  assert.equal(classify(999999, 'Major Spellblasting Potion').category, 'potion');
+  assert.equal(classify(22888, '').category, 'world');
+  assert.equal(classify(6774, 'Slice and Dice'), null);
+});
+
+test('character lookup finds the ruleset that matches', async () => {
+  let vars;
+  const gql = async (q, v) => {
+    if (!q.startsWith('query Find')) return demoGql(q, v);
+    vars = v;
+    const { characterData } = await demoGql(q, v);
+    return { characterData: { c0: null, c1: characterData.c0 } };
+  };
+  const result = await service(gql).getCharacter({ name: 'Sample Rogue', region: 'us' });
+  assert.equal(vars.s1, 'pvp');
+  assert.equal(result.metric, 'dps');
+  assert.equal(result.latest.length, 3, 'whole-raid clears are left out');
+  await assert.rejects(service(async () => ({ characterData: { c0: null } })).getCharacter({ name: 'x', region: 'us' }), { code: 'CHARACTER_NOT_FOUND' });
+});
+
+test('encounter lists newest kill first with same-spec references', async () => {
+  const e = await service().getEncounter({ characterId: 1, encounterId: 900001, metric: 'dps' });
+  assert.ok(e.kills[0].date > e.kills[1].date);
+  assert.equal(e.selected.code, 'demoYou1x900001');
+  assert.ok(e.similarKillTime);
+  assert.ok(e.references.length >= 3);
+  assert.ok(e.references.every((r) => Math.abs(r.duration - e.selected.duration) <= 10_000));
+  assert.ok(e.references.every((r, i, a) => !i || r.rank > a[i - 1].rank), 'best first');
+  const none = await service().getEncounter({ characterId: 1, encounterId: 900003, metric: 'dps' });
+  assert.equal(none.similarKillTime, false);
+  assert.equal(none.references.length, 3);
+});
+
+test('leaderboard is paged until kill times match', async () => {
+  const pages = [];
+  const gql = async (q, v) => {
+    if (!q.startsWith('query Top')) return demoGql(q, v);
+    pages.push(v.page);
+    const rankings = Array.from({ length: 100 }, (_, i) => ({ name: `P${v.page}-${i}`, amount: 1, duration: v.page === 3 ? 195_000 : 90_000, report: { code: 'abc', fightID: 1 } }));
+    return { worldData: { encounter: { name: 'B', characterRankings: { hasMorePages: true, rankings } } } };
+  };
+  const e = await service(gql).getEncounter({ characterId: 1, encounterId: 900001, metric: 'dps' });
+  assert.deepEqual(pages, [1, 2, 3]);
+  assert.equal(e.references[0].rank, 201);
+});
+
+test('comparison reports consumables and the reasons for the gap', async () => {
+  const r = await service().compare(pair);
+  const item = (cat, name) => r.consumables.find((c) => c.id === cat).items.find((i) => i.name === name);
+  assert.equal(item('flask', 'Flask of Supreme Power').you, null);
+  assert.equal(item('flask', 'Flask of Supreme Power').top.atPull, true);
+  assert.equal(item('potion', 'Thistle Tea').top.uses, 1, 'pre-pull use counts');
+  assert.equal(item('weapon', 'Elemental Sharpening Stone').you, null);
+  const titles = r.tips.map((t) => t.title);
+  assert.ok(titles.includes('Cast more often'));
+  assert.ok(titles.includes('Bring a flask'));
+  assert.ok(r.tips.length <= 5);
+  assert.match(r.summary, /% behind/);
+});
+
+test('one cooldown each in fights of different length is not a rotation problem', async () => {
+  const flurry = (count) => (rep) => {
+    rep.output.data.entries.push({ name: 'Blade Flurry', total: 20_000 * count, hitCount: 5 });
+    rep.casts.data = rep.casts.data.filter((e) => e.ability.name !== 'Blade Flurry');
+    for (let i = 0; i < count; i++) rep.casts.data.push({ type: 'cast', timestamp: 510_000 + i * 9000, ability: { guid: 13877, name: 'Blade Flurry' } });
+  };
+  const tips = async (count) => {
+    const gql = async (q, v) => {
+      const data = await patched('demoTop', flurry(count))(q, v);
+      if (v?.code?.startsWith('demoYou')) { flurry(1)(data.reportData.report); data.reportData.report.fights[0].endTime += 200_000; }
+      return data;
+    };
+    return (await service(gql).compare(pair)).tips.map((t) => t.title);
+  };
+  assert.ok(!(await tips(1)).includes('Use Blade Flurry more'));
+  assert.ok((await tips(4)).includes('Use Blade Flurry more'));
+});
+
+test("buffs cast by other players are not blamed on uptime", async () => {
+  const renew = (uptime) => (rep) => rep.buffs.data.auras.push({ guid: 10929, name: 'Renew', totalUptime: uptime });
+  const gql = async (q, v) => patched('demoTop', renew(171_000))(q, v).then((d) => {
+    if (v?.code?.startsWith('demoYou')) renew(1000)(d.reportData.report);
+    return d;
+  });
+  assert.ok(!JSON.stringify((await service(gql).compare(pair)).tips).includes('Renew'));
+});
+
+test('latest parses use the healing metric for healers', async () => {
+  const asked = [];
+  const gql = async (q, v) => {
+    if (q.startsWith('query Recent')) asked.push(v.metric);
+    if (q.startsWith('query Classes')) return { gameData: { classes: [{ id: 8, name: 'Priest', slug: 'Priest' }] } };
+    return JSON.parse(JSON.stringify(await demoGql(q, v)).replaceAll('Combat', 'Holy'));
+  };
+  assert.equal((await service(gql).getCharacter({ name: 'x', region: 'us' })).metric, 'hps');
+  assert.deepEqual(asked, ['hps']);
+});
+
+test('the same kill logged by two raiders is listed once', async () => {
+  const load = async (copy) => (await service(async (q, v) => {
+    const data = JSON.parse(JSON.stringify(await demoGql(q, v)));
+    const reports = data.characterData?.character?.recentReports?.data;
+    if (copy && reports) {
+      const again = JSON.parse(JSON.stringify(reports[0]));
+      again.code = 'second';
+      for (const f of again.rankings.data) {
+        f.duration += 9;
+        for (const c of Object.values(f.roles).flatMap((r) => r.characters)) c.amount *= 0.8;
+      }
+      reports.push(again);
+    }
+    return data;
+  }).getCharacter({ name: 'x', region: 'us' })).latest;
+  const once = await load(false);
+  assert.ok(once.length);
+  assert.deepEqual((await load(true)).map((p) => p.amount), once.map((p) => p.amount), 'the fuller log is kept');
+});
+
+test('uses are counted by type with their times', async () => {
+  const gql = patched('demoYou', (rep) => {
+    rep.masterData.actors[0].subType = 'Priest';
+    for (const [guid, name, at] of [[17531, 'Restore Mana', 30_000], [27869, 'Dark Rune', 90_000], [10058, 'Replenish Mana', 40_000], [18385, 'Replenish Mana', 40_000], [555, 'Restore Mana', 150_000]]) {
+      rep.casts.data.push({ type: 'cast', timestamp: 500_000 + at, ability: { guid, name } });
+    }
+  });
+  const { uses } = await service(gql).compare(pair);
+  assert.deepEqual(uses.find((u) => u.label === 'Mana potions').you.sort((a, b) => a - b), [30, 70, 150]);
+  assert.deepEqual(uses.find((u) => u.label === 'Mana gems').you, [40], 'one gem logs two spells');
+  assert.deepEqual(uses.find((u) => u.label === 'Dark & demonic runes'), { label: 'Dark & demonic runes', always: true, you: [90], top: [] });
+});
+
+test('buffs from other players say who gave them and when', async () => {
+  const r = await service().compare(pair);
+  const item = r.consumables.find((c) => c.id === 'external').items[0];
+  assert.equal(item.name, 'Power Infusion');
+  assert.equal(item.you, null);
+  assert.deepEqual([item.top.uses, item.top.times, item.top.from], [1, [21], ['Example Priest']]);
+});
+
+test('an Innervate the player gave to someone else is not counted as received', async () => {
+  const gql = patched('demoTop', (rep) => rep.received.data.push({ type: 'applybuff', timestamp: 520_000, sourceID: 7, targetID: 9, ability: { guid: 29166, name: 'Innervate' } }));
+  assert.ok(!(await service(gql).compare(pair)).top.received.some((x) => x.name === 'Innervate'));
+});
+
+test('an Innervate running at the pull is found in the snapshot', async () => {
+  const gql = patched('demoTop', (rep) => { rep.info.data[0].auras = [...rep.info.data[0].auras, { source: 9, ability: 29166, name: 'Innervate' }]; });
+  const r = await service(gql).compare(pair);
+  assert.equal(r.top.received.find((x) => x.name === 'Innervate').t, 0);
+  assert.ok(!r.tips.some((t) => /Innervate/.test(t.title)), 'rogues have no use for it');
+  assert.ok(r.tips.length > 0);
+});
+
+test('gear lists the biggest gaps and ignores swapped ring slots', () => {
+  const side = (gear) => ({ hasGear: true, gear: gear.map(([slot, id, itemLevel]) => ({ slot, id, itemLevel, name: `i${id}` })) });
+  const g = compareGear(side([[0, 1, 60], [4, 2, 60], [10, 7, 60], [11, 8, 61]]), side([[0, 3, 71], [4, 2, 60], [10, 8, 61], [11, 9, 66]]));
+  assert.deepEqual(g.biggest.map((s) => [s.label, s.levels]), [['Head', 11], ['Ring', 6]]);
+  assert.equal(g.different, 2);
+  assert.equal(compareGear({ hasGear: false }, side([])), null);
+});
+
+test('tooltips are read into stats, without set bonuses or situational effects', () => {
+  const line = (t) => `<br><span class="q2">Equip: ${t}</span>`;
+  const { stats, effect } = parseTooltip(`<table><tr><td><b>Helm</b><br><span><!--amr-->85 Armor</span><br><span><!--stat5-->+22 Intellect</span>`
+    + `${line('Increases healing done by up to <span><!--rtg41-->31</span> and damage done by up to 10 for all magical spells and effects.')}`
+    + `${line('Increases damage and healing done by magical spells and effects by up to 5.')}${line('Improves your chance to hit by 0.9%.')}${line('Improves your chance to get a critical strike by 1.5%.')}`
+    + `${line('+48 Attack Power against Elementals.')}${line('+20 Attack Power.')}<br><span class="q2">Restores +<!--rtg43-->4 mana per 5 sec.</span>`
+    + `<br><a href="/forever/item-set=1/x">Set</a><br>+99 Strength</td></tr></table>`);
+  assert.deepEqual(stats, { armor: 85, intellect: 22, healing: 36, spellDamage: 15, hit: 0.9, crit: 1.5, attackPower: 20, mp5: 4 });
+  assert.equal(effect, true, 'the situational line is flagged');
+});
+
+test('item stats are saved to disk and failures are left out', async (t) => {
+  const cacheDir = await mkdtemp(`${tmpdir()}/items-`);
+  t.after(() => rm(cacheDir, { recursive: true }));
+  let calls = 0;
+  const source = () => createItemSource({ cacheDir, itemUrl: 'x' }, async (url) => {
+    calls++;
+    return url.endsWith('/2') ? reply(500, '') : reply(200, { tooltip: '+7 Strength' });
+  });
+  const first = await source()([1, 1, 2]);
+  assert.deepEqual([...first], [[1, { stats: { strength: 7 }, effect: false }]]);
+  await source()([1]);
+  assert.equal(calls, 2);
+});
+
+test('gear is ranked by what the stats are worth to the spec', () => {
+  const side = (gear) => ({ hasGear: true, gear: gear.map(([slot, id, itemLevel]) => ({ slot, id, itemLevel, name: `i${id}` })) });
+  const item = (stats) => ({ stats, effect: false });
+  const items = new Map([[1, item({ strength: 10 })], [2, item({ strength: 17, stamina: 3 })], [3, item({ strength: 5 })], [4, item({ spirit: 90 })]]);
+  const you = side([[0, 1, 60], [4, 3, 60], [6, 9, 60]]);
+  const top = side([[0, 2, 61], [4, 4, 90], [6, 1, 60]]);
+  const g = compareGear(you, top, { items, weights: weightsFor('Warrior', 'Arms') });
+  assert.deepEqual(g.biggest.map((s) => s.label), ['Head'], 'higher item level with useless stats is not an upgrade');
+  assert.deepEqual(g.slots[0].diff.map((d) => [d.label, d.amount]), [['Strength', 7], ['Stamina', 3]]);
+  assert.equal(g.slots[0].worth, 15);
+  assert.equal(g.unread, 1, 'an unreadable item is not treated as zero stats');
+});
+
+test('a two-hander is weighed against both of your weapons', () => {
+  const side = (gear) => ({ hasGear: true, gear: gear.map(([slot, id]) => ({ slot, id, itemLevel: 60, name: `i${id}` })) });
+  const item = (strength, effect = false) => ({ stats: { strength }, effect });
+  const items = new Map([[1, item(10)], [2, item(8)], [3, item(15)], [4, item(0, true)], [5, item(9)]]);
+  const g = compareGear(side([[15, 1], [16, 2], [12, 4]]), side([[15, 3], [12, 5]]), { items, weights: weightsFor('Warrior', 'Arms') });
+  assert.equal(g.slots.find((s) => s.label === 'Main hand').diff[0].amount, -3);
+  assert.equal(g.unread, 0);
+  assert.equal(g.totalDiff[0].amount, 6);
+  assert.deepEqual(g.biggest, [], 'a trinket with an unscored effect is not called an upgrade');
+});
+
+test('a channel counts as one cast and procs count as none', async () => {
+  const load = async (extra) => (await service(patched('demoYou', (rep) => {
+    for (const [name, at] of extra) rep.casts.data.push({ type: 'cast', timestamp: 500_000 + at, ability: { guid: 9_000_001, name } });
+  })).compare(pair)).you;
+  const before = await load([]);
+  const { castCounts, timeline } = await load([
+    ['Arcane Missiles', 10_000], ['Arcane Missiles', 10_500], ['Arcane Missiles', 11_000], ['Missile Barrage', 11_000], ['Arcane Missiles', 20_000]]);
+  assert.equal(before.castCounts['Arcane Missiles'], undefined);
+  assert.equal(castCounts['Arcane Missiles'], 2);
+  assert.equal(castCounts['Missile Barrage'], undefined);
+  const [first] = timeline.filter((c) => c.name === 'Arcane Missiles');
+  assert.deepEqual([first.t, first.end], [10, 11]);
+});
+
+test('gear stats include enchants and leave out what the spec cannot use', () => {
+  assert.deepEqual(parseEnchant('Attack Power +10 and Armor +40'), { attackPower: 10, armor: 40 });
+  assert.deepEqual(parseEnchant('Healing and Spell Damage +8'), { spellDamage: 8, healing: 8 });
+  assert.deepEqual(parseEnchant('+6 Intellect and +5 Spirit'), { intellect: 6, spirit: 5 });
+  assert.deepEqual(parseEnchant('Haste +1%'), { haste: 1 });
+  assert.deepEqual(parseEnchant('Crusader'), {});
+  const side = (id, enchant) => ({ hasGear: true, gear: [{ slot: 0, id, enchant, itemLevel: 60, name: `i${id}` }] });
+  const items = new Map([[1, { stats: { spellDamage: 20, hit: 1, strength: 9 } }], [2, { stats: { spellDamage: 30, crit: 0.5, spellCrit: 1, meleeCrit: 1 } }]]);
+  const { stats } = compareGear(side(1), side(2, '+16 Spell Power'), { items, weights: weightsFor('Mage', 'Fire') });
+  const row = (key) => stats.find((s) => s.key === key);
+  assert.deepEqual([row('spellDamage').you, row('spellDamage').top], [20, 46]);
+  assert.deepEqual([row('hit').you, row('hit').top], [1, 0]);
+  assert.equal(row('crit').top, 1.5);
+  assert.equal(row('strength'), undefined);
+});
+
+test('timeline keeps cast order and pre-pull casts', async () => {
+  const { top } = await service().compare(pair);
+  assert.ok(top.timeline.some((c) => c.t === -4 && c.name === 'Thistle Tea' && c.item));
+  assert.ok(top.timeline.filter((c) => c.t >= 0).length > 50);
+});
+
+test('missing snapshot is reported instead of claiming no consumables', async () => {
+  const r = await service(patched('demoYou', (rep) => { rep.info = { data: [] }; })).compare(pair);
+  assert.ok(!r.tips.some((t) => /flask|elixir|food/.test(t.title)));
+  assert.match(r.notes.join(' '), /no buff snapshot/);
+});
+
+test('world buffs are shown but never recommended', async () => {
+  const gql = patched('demoTop', (rep) => { rep.info.data[0] = { ...rep.info.data[0], auras: [...rep.info.data[0].auras, { ability: 22888, name: 'Rallying Cry of the Dragonslayer' }] }; });
+  const r = await service(gql).compare(pair);
+  assert.equal(r.consumables.find((c) => c.id === 'world').items.length, 1);
+  assert.ok(!JSON.stringify(r.tips).includes('Rallying Cry'));
+});
+
+test('players are matched when the surname sits in the server field', async () => {
+  const gql = patched('demoYou', (rep) => { rep.masterData.actors = [{ id: 7, name: 'Sample', server: 'Rogue-Normal-US', subType: 'Rogue' }]; });
+  assert.equal((await service(gql).compare(pair)).you.name, 'Sample Rogue');
+});
+
+test('unreadable reference is told apart from an unreadable own log', async () => {
+  const gone = (prefix) => service(patched(prefix, (rep) => { rep.fights = []; })).compare(pair);
+  await assert.rejects(gone('demoTop'), { code: 'REFERENCE_UNAVAILABLE' });
+  await assert.rejects(gone('demoYou'), { code: 'LOG_UNAVAILABLE' });
+});
+
+test('limiter resets every hour', () => {
+  let time = 0;
+  const allow = createLimiter(1, () => time);
+  assert.deepEqual([allow('a'), allow('a'), allow('b')], [true, false, true]);
+  time = 3_600_000;
+  assert.equal(allow('a'), true);
+});
+
+test('visitors are limited separately, by the proxy header', async (t) => {
+  const server = createApp(service(), { clientIpHeader: 'cf-connecting-ip', requestsPerHour: 1 }).listen(0);
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const get = async (ip, path = 'character?name=A&region=us') =>
+    (await fetch(`http://localhost:${server.address().port}/api/${path}`, { headers: ip ? { 'cf-connecting-ip': ip } : {} })).status;
+  assert.deepEqual([await get('1.1.1.1'), await get('1.1.1.1'), await get('2.2.2.2')], [200, 429, 200]);
+  assert.equal(await get('1.1.1.1', 'config'), 200);
+  assert.deepEqual([await get(), await get()], [200, 200]);
+});
+
+test('server validates input and serves the page', async (t) => {
+  const server = createApp(service(), { demo: true }).listen(0);
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://localhost:${server.address().port}`;
+  assert.equal((await fetch(base)).status, 200);
+  assert.equal((await fetch(`${base}/../.env`)).status, 404);
+  assert.equal((await fetch(`${base}/api/character?name=&region=us`)).status, 400);
+  assert.equal((await fetch(`${base}/api/character?name=A&region=mars`)).status, 400);
+  assert.equal((await fetch(`${base}/api/character?name=A&region=us`)).status, 200);
+});

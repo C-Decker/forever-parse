@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forever Parse</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="home">
+  <main>
+    <h1><a href="/">Forever Parse</a></h1>
+    <p id="demo" class="notice" hidden>Sample data. These characters and numbers are invented. Any name you search shows the same sample character.</p>
+
+    <form id="search">
+      <label class="grow">Character name
+        <input name="name" required maxlength="60" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="First and last name">
+      </label>
+      <label>Region <select name="region"></select></label>
+      <label>Realm <select name="ruleset"><option value="">Any realm</option></select></label>
+      <button>Search</button>
+    </form>
+
+    <p id="status" role="status"></p>
+    <section id="character" hidden></section>
+    <section id="comparison" hidden></section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: forever-parse
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Render asks for these two when the service is created. They are never stored in the repository.
+      - key: WCL_CLIENT_ID
+        sync: false
+      - key: WCL_CLIENT_SECRET
+        sync: false
+      - key: WCL_TOKEN_URL
+        value: https://www.warcraftlogs.com/oauth/token
+      # Render's proxy sets this. X-Forwarded-For can be faked by the visitor.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
