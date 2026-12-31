@@ -9,7 +9,7 @@ const state = { character: null, metric: null, encounter: null, request: 0 };
 let direct = null; // Looks up logs from this browser. Not used with sample data.
 
 async function api(path, params) {
-  if (direct && path !== 'config') return direct(path, params);
+  if (direct && !['config', 'talents'].includes(path)) return direct(path, params);
   const clean = Object.entries(params).filter(([, v]) => v != null && v !== '');
   let res;
   try {
@@ -169,6 +169,83 @@ function overview() {
       mana && row('Mana potions', (s) => String(total(s, 'Mana potions'))),
       mana && row('Dark & demonic runes', (s) => String(total(s, 'Dark & demonic runes'))),
       mana && row('Innervates received', (s) => String(s.received.filter((r) => r.name === 'Innervate').length)))));
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+// Lines from each talent to the one it unlocks, in units of one grid cell.
+function talentLines(list) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 4 7');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const to of list) {
+    for (const from of list.filter((t) => to.needs.includes(t.id))) {
+      const line = document.createElementNS(SVG, 'path');
+      line.setAttribute('d', `M${from.col + 0.5} ${from.row + 0.5}H${to.col + 0.5}V${to.row + 0.5}`);
+      if (to.rank) line.setAttribute('class', 'on');
+      svg.append(line);
+    }
+  }
+  return svg;
+}
+
+// One player's three trees, laid out like the talent screen in the game.
+function talentTrees(talents, mine, other, show) {
+  const list = talents.map((t) => ({ ...t, rank: mine.get(t.id) ?? 0 }));
+  return el('div', { class: 'trees' }, [...new Set(list.map((t) => t.order))].sort((a, b) => a - b).map((order) => {
+    const tree = list.filter((t) => t.order === order);
+    return el('div', {}, el('h4', {}, `${tree[0].tree} `, el('b', {}, tree.reduce((sum, t) => sum + t.rank, 0))),
+      el('div', { class: 'tree' }, talentLines(tree), tree.sort((a, b) => a.row - b.row || a.col - b.col).map((t) => {
+        const button = el('button', {
+          type: 'button', title: t.name, 'aria-label': `${t.name} ${t.rank}/${t.max}`,
+          class: `${t.rank ? 'on' : ''}${other && t.rank !== (other.get(t.id) ?? 0) ? ' differs' : ''}`,
+          onclick: () => show(t),
+        }, icon(t.icon, 'medium'), el('span', {}, t.rank ? `${t.rank}/${t.max}` : ''));
+        button.style.gridArea = `${t.row + 1} / ${t.col + 1}`; // The security policy blocks style attributes.
+        return button;
+      })));
+  }));
+}
+
+// Your talents beside those of the player picked with the buttons.
+function talentCompare(names, index) {
+  const { you } = state.results[0];
+  const { top } = state.results[index];
+  const sides = [you, top];
+  const ranks = sides.map((s) => (s.talents.length ? new Map(s.talents.map((t) => [t.id, t.rank])) : null));
+  const first = sides.flatMap((s) => s.talents).find((t) => names[t.id]);
+  const talents = Object.entries(names).map(([id, t]) => ({ id: Number(id), ...t }))
+    .filter((t) => first && t.className === names[first.id].className);
+  const rank = (t, side) => (ranks[side] ? `${ranks[side].get(t.id) ?? 0}/${t.max}` : 'not in log');
+  const describe = (t) => [el('b', {}, t.name), ` You ${rank(t, 0)}, ${top.name} ${rank(t, 1)}`,
+    t.text && el('small', {}, t.max > 1 ? `At ${t.max}/${t.max}: ${t.text}` : t.text)];
+  const picked = el('p', { class: 'picked', 'aria-live': 'polite' }, 'Click a talent to see what it does.');
+  const show = (t) => picked.replaceChildren(...describe(t).filter(Boolean));
+  const different = ranks[0] && ranks[1] ? talents.filter((t) => (ranks[0].get(t.id) ?? 0) !== (ranks[1].get(t.id) ?? 0)) : null;
+  return el('div', {},
+    el('div', { class: 'tabs', role: 'group', 'aria-label': 'Player to compare talents with' }, state.results.map((r, i) => el('button', {
+      type: 'button', 'aria-pressed': String(i === index),
+      onclick: (e) => e.target.closest('.talent-body').replaceChildren(talentCompare(names, i)),
+    }, r.top.name))),
+    el('div', { class: 'both' }, sides.map((s, i) => el('div', {}, el('h4', {}, i ? `${s.name}'s talents` : 'Your talents'),
+      ranks[i] ? talentTrees(talents, ranks[i], ranks[1 - i], show) : el('p', { class: 'muted' }, 'This log has no talents for this kill.')))),
+    picked,
+    different && (different.length
+      ? [el('h4', {}, 'Different, outlined in orange'), el('ul', { class: 'different' }, different.map((t) => el('li', {}, describe(t))))]
+      : el('p', {}, `You and ${top.name} have the same talents.`)));
+}
+
+function talentSection(index) {
+  const body = el('div', { class: 'talent-body' });
+  if (state.talents) body.append(talentCompare(state.talents, index));
+  else {
+    body.append(el('p', { class: 'muted' }, 'Loading talents…'));
+    api('talents', {}).then((names) => {
+      state.talents = names;
+      body.replaceChildren(talentCompare(names, index));
+    }).catch((err) => body.replaceChildren(el('p', { class: 'miss' }, err.message)));
+  }
+  return [el('h3', {}, 'Talents'), body];
 }
 
 const at = (seconds) => (seconds < 0 ? 'before pull' : clock(seconds * 1000));
@@ -350,6 +427,7 @@ function renderComparison(index) {
     state.results.length > 1 && el('div', { class: 'tabs', role: 'group', 'aria-label': 'Parse to compare in detail' },
       state.results.map((x, i) => el('button', { type: 'button', 'aria-pressed': String(i === index), onclick: () => renderComparison(i) }, `vs #${x.ref.rank} ${x.top.name}`))),
     ]],
+    ['Talents', talentSection(index)],
     ['Cast timeline', timelineSection(you, top, result.timing, byAbility)],
     ['What to improve', [
     el('div', { class: 'advice' },

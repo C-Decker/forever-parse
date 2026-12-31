@@ -16,10 +16,11 @@ export const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms /
 export const fold = (label, content) => el('details', { class: 'fold' }, el('summary', {}, label), content);
 
 // Spell icons come from Wowhead. A missing one just leaves the name.
-export function icon(file) {
+export function icon(file, size = 'small') {
   if (!file) return null;
   const name = encodeURIComponent(file.replace(/\.jpg$/, '').toLowerCase());
-  const img = el('img', { src: `https://wow.zamimg.com/images/wow/icons/small/${name}.jpg`, alt: '', width: 16, height: 16 });
+  const px = size === 'small' ? 16 : 36;
+  const img = el('img', { src: `https://wow.zamimg.com/images/wow/icons/${size}/${name}.jpg`, alt: '', width: px, height: px });
   img.addEventListener('error', () => img.remove());
   return img;
 }

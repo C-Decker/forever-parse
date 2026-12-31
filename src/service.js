@@ -260,6 +260,7 @@ export function createService(gql, config, getItems = async () => new Map()) {
       })),
       // Totals at the pull, so buffs, food and elixirs are already included.
       attributes: info?.intellect != null ? info : null,
+      talents: (info?.talentTree ?? []).filter((n) => n.nodeID && n.rank).map((n) => ({ id: n.nodeID, rank: n.rank })),
       uses: countUses(casts.items, actor.subType),
       received,
       timeline: casts.timeline,
